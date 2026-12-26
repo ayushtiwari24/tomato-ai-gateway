@@ -1,0 +1,40 @@
+# Architecture and walkthrough
+
+## Process boundaries
+
+One Node HTTP server owns the gateway and control plane modules. They share a single writer for team balances and settings. Three separate child processes run the trace consumer, evaluation runner and refund agent. The workers receive no provider credentials. Each job uses an internal team key to call the same HTTP chat endpoint as external clients. Control messages and trace events travel over Node IPC.
+
+## Where does the hot path end?
+
+1. server.js authenticates the hashed bearer key, checks a rolling 60-second window, expands any promoted prompt, enforces literal blocked topics, and redacts values before outbound requests. Patterns include phones with Devanagari digits, PAN, Aadhaar and email. These are heuristics. Do not put personal data in field names. Traces omit prompts, tool arguments, credentials, upstream error bodies and completions.
+2. policy.js checks the team cache. On a miss, the handler reserves estimated bytes plus framing and maximum generated tokens at the highest candidate cost. This intentionally rejects some requests near a cap. The second schema attempt has its own allowance. Reservations happen synchronously before awaiting network I/O. A successful response settles actual reported token counts and configured rates in micro-rupees. Limits are cumulative. Separate repair calls are billed. No billing inference is possible when a disconnected provider omits usage.
+3. providers.js sends the request. Streaming deltas pass through immediately. Schema requests use JSON mode and Ajv validation before emitting any content. One retry includes a redacted invalid output excerpt. Schema size and regex/reference features are restricted.
+4. The handler awaits a durable state snapshot, ends the response and offers a metadata event to IPC without awaiting the trace store. traces.js inserts metadata into PostgreSQL or appends local NDJSON and computes recent metrics on demand. The sender drops events if disconnected or at 2,000 outstanding sends. The queue is volatile. Worker disk buffering, file rotation and recovery need additional controls for sustained traffic.
+
+## Supabase and local persistence
+
+With DATABASE_URL set, the live server acquires a single-writer session advisory lock over TLS and initializes schema.sql. One JSONB row stores control state, usage and receipts. An ordered promise chain serializes snapshots. A lost connection or failed save stops the gateway to avoid acknowledging further writes. The trace worker gets a separate database connection and restores the latest 5,000 events. The standalone demo writes local files. The system still has a crash window between upstream billing and local settlement.
+
+## Routing and recovery
+
+Cheapest ranks equal input and output weights at configured prices. Fastest uses an exponentially weighted duration with 20% weight on each success. Quality prefers the configured second provider (Gemini in the live test). A known model takes priority. Evaluation pins one provider per cell and records failures so fallback cannot falsely improve a competing model's score.
+
+A 429, 408, 5xx or network failure gets at most one same-provider retry with 50–110 ms jitter before fallback. Three failed attempts open that provider for 15 seconds. Only one half-open request probes recovery. Success resets the breaker and a failed probe reopens it. Chaos skips the specified provider for one request without poisoning shared health. After the first SSE chunk, a failure emits a terminal error instead of replaying a partially delivered answer.
+
+## How can a bad cache hit be prevented?
+
+With EMBEDDING_URL configured, the gateway asks an internal CPU service for a normalized 384-dimensional MiniLM vector. Docker Compose defines both services. Only identical text or pairs within a narrowly matched FAQ intent can reuse a dense result. The service needs its model during image build. Without this service or on timeout, the fallback embedding uses a sparse, hand-built refund vocabulary. Synonyms share an axis and individual surface words carry weight 0.12. Lookup requires both cosine similarity and the same ordered sequence of normalized concepts. This preserves negation and order. Threshold 1 is stricter than 0.96. It cannot reliably distinguish every paraphrase. Use TTL 0 for sensitive workloads.
+
+The cache holds up to 500 entries scoped by team, policy, preferred model and generation settings. Only deterministic, single-user text requests qualify. Requests involving tools, streams, schema, detected PII, numbers, common freshness terms, evals or chaos bypass it. Fallback responses are never stored. Hits consume RPM and record zero provider usage. A production rollout needs per-route allowlists, adversarial evaluation and better domain embeddings.
+
+## Prompts and agent
+
+The registry is global and append-only. Promotion changes the live version pointer. Eval workers snapshot two versions and the dataset, then compare exact case-insensitive labels across two model IDs. Accuracy counts errors as incorrect. Latency is mean wall time per example and spend sums gateway cost headers. The dataset is deliberately small.
+
+The agent accepts a fixed order ID. Only a matching lookup followed by an eligible delivered order within seven days can produce a mock receipt. The parent persists one receipt per order. Tool results are authoritative if generated prose disagrees. Five model rounds cap each job.
+
+## What breaks first at 10× traffic?
+
+Serialized full snapshot writes grow with team count and serialize requests. Provider quotas and slow streams can exhaust capacity before CPU saturates. The process-local ledger, cache and RPM state prevent safe horizontal scaling. A restart clears transient reservations and interrupts jobs. There is no distributed lock.
+
+First measure event-loop delay, active streams, upstream throttles and trace drops. Normalize the JSONB snapshot into transactional PostgreSQL accounting and registry tables, leases and RPM to Redis, traces to a durable bounded queue, and administration to an independently deployed service. Add stream backpressure, aggregate quotas, schema compilation isolation, audit history, retention policies and reconciliation of uncertain charges before serving untrusted traffic.

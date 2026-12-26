@@ -1,0 +1,19 @@
+services:
+  gateway:
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      EMBEDDING_URL: http://embeddings:8090/embed
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - gateway-data:/app/data
+      - ./prod-ca-2021.crt:/app/prod-ca-2021.crt:ro
+    restart: unless-stopped
+  embeddings:
+    build: ./embeddings
+    restart: unless-stopped
+volumes:
+  gateway-data:

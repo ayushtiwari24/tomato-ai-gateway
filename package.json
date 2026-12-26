@@ -1,0 +1,21 @@
+{
+  "name": "tomato",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node demo.js",
+    "test": "node --test test.js",
+    "load": "node load.js",
+    "check": "node --env-file=.env check.js",
+    "verify:live": "node --env-file=.env verify.js --live",
+    "verify:offline": "node verify.js",
+    "verify:policies": "node --env-file=.env policies-check.js --live",
+    "live": "node --env-file=.env server.js"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "pg": "8.20.0"
+  }
+}

@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: tomato-ai-gateway
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: SECOND_PROVIDER
+        value: gemini
+      - key: EVAL_HOOKS
+        value: "true"
+      - key: GLOBAL_BUDGET_INR
+        value: "50"
+      - key: MAX_TEAMS
+        value: "200"
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_CA_BASE64
+        sync: false

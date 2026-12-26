@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Tomato · Gateway</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f6f6f2;
+      color: #222722;
+      font: 14px system-ui;
+    }
+    header {
+      background: #182922;
+      color: white;
+      padding: 20px 5%;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    header b {
+      font-size: 21px;
+      letter-spacing: -1px;
+    }
+    i {
+      display: inline-block;
+      background: #ff5841;
+      width: 21px;
+      height: 19px;
+      border-radius: 50%;
+      position: relative;
+      margin-right: 7px;
+    }
+    i:before {
+      content: "";
+      position: absolute;
+      top: -4px;
+      left: 8px;
+      border-top: 7px solid #9bdb8b;
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
+    }
+    main {
+      max-width: 1220px;
+      margin: auto;
+      padding: 24px 4%;
+    }
+    nav,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    nav {
+      border-bottom: 1px solid #d7ddd6;
+      margin-bottom: 24px;
+    }
+    nav button {
+      background: none;
+      color: #566258;
+      border-radius: 0;
+      border-bottom: 3px solid transparent;
+    }
+    nav button.active {
+      border-color: #ed5039;
+      color: #172820;
+    }
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      padding: 10px 13px;
+      border-radius: 7px;
+      border: 1px solid #ccd4cd;
+      max-width: 100%;
+    }
+    button {
+      background: #215b43;
+      color: white;
+      cursor: pointer;
+      font-weight: 600;
+      border: none;
+    }
+    button:hover {
+      opacity: 0.8;
+    }
+    textarea {
+      width: 100%;
+      height: 110px;
+    }
+    section,
+    .card {
+      background: white;
+      border: 1px solid #dde2db;
+      border-radius: 13px;
+      padding: 20px;
+      margin-bottom: 18px;
+      overflow: auto;
+    }
+    h1 {
+      font-size: 30px;
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0 0 16px;
+    }
+    small,
+    label {
+      color: #63746b;
+      display: block;
+    }
+    label input,
+    label select {
+      display: block;
+      width: 135px;
+      margin-top: 5px;
+    }
+    .metrics {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    }
+    .card b {
+      font-size: 25px;
+      display: block;
+      margin-top: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 12px 10px;
+      border-bottom: 1px solid #edf0ed;
+    }
+    th {
+      font-size: 12px;
+      color: #5c7063;
+    }
+    mark {
+      background: #def2de;
+      color: #235339;
+      padding: 4px 9px;
+      border-radius: 6px;
+    }
+    pre,
+    output {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    output {
+      color: #ad3721;
+      display: block;
+      margin: 12px 0;
+    }
+    #login {
+      max-width: 460px;
+      margin: 12vh auto;
+    }
+    #mode {
+      margin-left: auto;
+      color: #f9cf99;
+    }
+    header button {
+      padding: 7px 12px;
+    }
+    details {
+      padding: 10px 0;
+    }
+    summary {
+      cursor: pointer;
+    }
+    main {
+      max-width: 1350px;
+      padding-top: 16px;
+    }
+    header {
+      padding: 14px 5%;
+    }
+    nav {
+      margin-bottom: 16px;
+    }
+    h1 {
+      margin: 14px 0;
+    }
+    .card {
+      margin: 0;
+      padding: 16px;
+      font-variant-numeric: tabular-nums;
+    }
+    .card:first-child {
+      background: #194a39;
+      color: white;
+    }
+    .card:first-child small {
+      color: #d8efe2;
+    }
+    .metrics {
+      margin-bottom: 14px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .split section {
+      min-width: 0;
+    }
+    .between {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .between h2 {
+      margin: 0;
+    }
+    .provider {
+      border-top: 1px solid #edf0ed;
+      padding: 14px 0;
+    }
+    .provider strong {
+      text-transform: capitalize;
+    }
+    .provider small {
+      margin-top: 4px;
+    }
+    .bar {
+      height: 6px;
+      background: #ecf2ef;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .bar span {
+      display: block;
+      height: 100%;
+      background: #318261;
+      border-radius: 8px;
+    }
+    .provider:nth-of-type(3) .bar span {
+      background: #5679b7;
+    }
+    .tag {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #eef1ef;
+      color: #44554b;
+      font-weight: 600;
+    }
+    .ok {
+      background: #e0f3e8;
+      color: #146640;
+    }
+    .warn {
+      background: #fff1d4;
+      color: #855200;
+    }
+    .bad {
+      background: #ffebe5;
+      color: #9b311f;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .foot {
+      padding-top: 10px;
+      line-height: 1.6;
+    }
+    .trace td {
+      padding: 11px 7px;
+    }
+    .trace {
+      font-size: 13px;
+    }
+    .trace details {
+      padding: 0;
+    }
+    .trace details div {
+      white-space: normal;
+      max-width: 245px;
+      overflow-wrap: anywhere;
+      line-height: 1.7;
+    }
+    .trace summary {
+      color: #1c5f49;
+      font-weight: 600;
+    }
+    @media (max-width: 1040px) {
+      .split {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+      .metrics {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+    @media (max-width: 620px) {
+      .metrics {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      header {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      nav {
+        gap: 2px;
+      }
+      nav button {
+        padding: 10px 7px;
+        font-size: 13px;
+      }
+      section {
+        padding: 14px;
+      }
+      .card b {
+        font-size: 21px;
+      }
+    }
+  </style>
+  <header>
+    <b><i></i>Tomato</b> AI Gateway <span id="mode"></span
+    ><button hidden id="logout">Sign out</button>
+  </header>
+  <main>
+    <form id="login" hidden>
+      <section>
+        <h1>Platform console</h1>
+        <p id="hint">Enter the administrator token.</p>
+        <input type="password" required id="token" placeholder="Admin token" />
+        <button>Sign in</button>
+      </section>
+    </form>
+    <nav hidden id="nav" style="display: none"></nav>
+    <output id="notice"></output>
+    <div id="view"></div>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id),
+      esc = (x) =>
+        String(x ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+    const routes = ["overview", "teams", "prompts", "refunds"];
+    let tab = Math.max(0, routes.indexOf(globalThis.location?.hash.slice(1))),
+      s;
+    const tabs = ["Overview", "Teams & keys", "Prompt lab", "Refund agent"];
+    fetch("/health")
+      .then((r) => r.json())
+      .then((x) => {
+        el("mode").textContent = x.demo
+          ? "Simulated providers"
+          : "Live configuration";
+        if (x.demo)
+          el("hint").textContent = "Offline demo · use local-only to sign in.";
+      });
+    function signedOut() {
+      ++revision;
+      clearTimeout(pollTimer);
+      s = undefined;
+      el("view").innerHTML = "";
+      el("nav").style.display = "none";
+      el("logout").hidden = true;
+      el("login").hidden = false;
+      el("notice").textContent = "";
+    }
+    el("logout").onclick = async () => {
+      try {
+        await api("logout");
+        signedOut();
+        tab = 0;
+        history.replaceState(null, "", "/");
+      } catch {
+        el("notice").textContent = "Could not sign out. Please retry.";
+      }
+    };
+    el("login").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("login", {}, el("token").value.trim());
+        el("notice").textContent = "";
+        await refresh();
+      } catch (err) {
+        el("notice").textContent = err.message;
+      } finally {
+        el("token").value = "";
+      }
+    };
+    async function api(path, b = {}, credential) {
+      const r = await fetch("/admin/" + path, {
+        method: "POST",
+        headers: {
+          ...(credential ? { Authorization: "Bearer " + credential } : {}),
+          "X-Tomato-Console": "1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(b),
+      });
+      const j = await r.json();
+      if (r.status === 401) {
+        signedOut();
+        throw Error(
+          path === "login"
+            ? "Check your administrator token."
+            : "Sign in to continue.",
+        );
+      }
+      if (!r.ok) throw Error(j.error.message);
+      return j;
+    }
+    const money = (x) => "₹" + Number(x).toFixed(6);
+    const table = (headers, rows) =>
+      "<table><tr>" +
+      headers.map((x) => "<th>" + esc(x) + "</th>").join("") +
+      "</tr>" +
+      rows
+        .map(
+          (row) =>
+            "<tr>" +
+            row.map((x) => "<td>" + esc(x) + "</td>").join("") +
+            "</tr>",
+        )
+        .join("") +
+      "</table>";
+    const options = (n) =>
+      s.versions
+        .map(
+          (v, i) =>
+            "<option " +
+            (n === i + 1 ? "selected" : "") +
+            ' value="' +
+            (i + 1) +
+            '">v' +
+            (i + 1) +
+            "</option>",
+        )
+        .join("");
+    const ms = (value) => (value == null ? "—" : value + " ms");
+    function overview() {
+      const metrics = {
+        Requests: s.requests,
+        "p50 latency": ms(s.p50),
+        "p95 latency": ms(s.p95),
+        Errors: (100 * s.errors).toFixed(1) + "%",
+        "Cache hit rate":
+          s.hits == null ? "No lookups" : (100 * s.hits).toFixed(1) + "%",
+        "Successful fallbacks": s.recovered,
+      };
+      const peak = Math.max(1, ...Object.values(s.measured).map((x) => x.p95));
+      const providers = s.providers
+        .map((p) => {
+          const data = s.measured[p.name];
+          const circuit =
+            p.open > Date.now() ? "Open" : p.open ? "Probe due" : "Closed";
+          return `<div class="provider"><div class="between"><div><strong>${esc(p.name)}</strong><small>${esc(p.model)}</small></div>
+        <span class="tag ${p.open ? "warn" : "ok"}">Circuit ${circuit.toLowerCase()}</span></div>
+        ${data ? `<div class="bar"><span style="width:${(100 * data.p95) / peak}%"></span></div><small>${data.count} successful requests · p50 ${ms(data.p50)} · p95 ${ms(data.p95)}</small>` : "<small>No completed requests</small>"}</div>`;
+        })
+        .join("");
+      return (
+        '<div class="metrics">' +
+        Object.entries(metrics)
+          .map(
+            ([k, v]) =>
+              '<div class="card"><small>' +
+              k +
+              "</small><b>" +
+              v +
+              "</b></div>",
+          )
+          .join("") +
+        '</div><div class="split"><section><div class="between"><h2>Team spend</h2><strong>' +
+        money(s.teams.reduce((a, t) => a + t.micro, 0) / 1e6) +
+        "</strong></div><small>Lifetime estimates at configured token rates</small>" +
+        table(
+          ["Team", "Tokens", "Spend", "Budget", "Policy"],
+          s.teams.map((t) => [
+            t.name,
+            t.tokens,
+            money(t.micro / 1e6),
+            "₹" + t.policy.budget_inr,
+            t.policy.route,
+          ]),
+        ) +
+        '</section><section><div class="between"><h2>Providers</h2><small>End-to-end latency · p95 bars</small></div>' +
+        providers +
+        '</section></div><section><div class="between"><h2>Request traces</h2><select id="filter" aria-label="Filter traces"><option value="all">All requests</option><option value="fallback">Fallbacks</option><option value="errors">Errors</option><option value="cached">Cache hits</option><option value="jobs">Background jobs</option></select></div><div id="traceRows">' +
+        traces(s.traces) +
+        '</div><small class="foot">Latest 100 traces · Metrics cover up to 5,000 requests · ' +
+        s.lookups +
+        " eligible cache lookups · " +
+        (s.dropped + s.traceWriteFailures) +
+        " lost traces this session</small></section>"
+      );
+    }
+
+    function traces(rows) {
+      if (!rows.length) return "<p>No matching requests.</p>";
+      return (
+        '<table class="trace"><thead><tr>' +
+        [
+          "Local time",
+          "Team",
+          "Status",
+          "Provider",
+          "Tokens",
+          "Est. cost",
+          "Latency",
+          "Cache",
+          "Fallback",
+          "Details",
+        ]
+          .map((x) => "<th>" + x + "</th>")
+          .join("") +
+        "</tr></thead><tbody>" +
+        rows
+          .map((t) => {
+            const badge = (text, cls = "") =>
+              '<span class="tag ' + cls + '">' + esc(text) + "</span>";
+            const cells = [
+              esc(new Date(t.at).toLocaleTimeString()),
+              esc(s.teams.find((x) => x.id === t.team)?.name || "—"),
+              badge(t.status, t.status === 200 ? "ok" : "bad"),
+              esc(t.provider || "—"),
+              esc(t.tokens),
+              money(t.inr),
+              ms(t.ms),
+              badge(t.cache, t.cache === "Hit" ? "ok" : ""),
+              t.fallback ? badge("Yes", "warn") : "—",
+              "<details><summary>Inspect</summary><div>" +
+                esc(new Date(t.at).toLocaleString()) +
+                "<br>Policy · " +
+                esc(t.route || "—") +
+                "<br>Attempts · " +
+                esc(t.attempts.join(" → ") || "None") +
+                "<br>Model · " +
+                esc(t.model || "—") +
+                "<br>Request · " +
+                esc(t.id) +
+                (t.job ? "<br>Job · " + esc(t.job) : "") +
+                (t.version ? "<br>Prompt v" + esc(t.version) : "") +
+                (t.error ? "<br>" + esc(t.error) : "") +
+                (t.redacted ? "<br>PII redacted" : "") +
+                (t.repaired ? "<br>Schema repair attempted" : "") +
+                "</div></details>",
+            ];
+            return (
+              "<tr>" + cells.map((c) => "<td>" + c + "</td>").join("") + "</tr>"
+            );
+          })
+          .join("") +
+        "</tbody></table>"
+      );
+    }
+    el("view").onchange = (e) => {
+      if (e.target.id !== "filter") return;
+      const selected = {
+        fallback: (t) => t.fallback,
+        errors: (t) => t.status >= 400,
+        cached: (t) => t.hit,
+        jobs: (t) => t.job,
+      };
+      el("traceRows").innerHTML = traces(
+        s.traces.filter(selected[e.target.value] || (() => true)),
+      );
+    };
+    function teams() {
+      return (
+        '<section><form class="row" data-action="team"><input required name="name" placeholder="Team name"><button>Create team & key</button></form></section>' +
+        s.teams
+          .map(
+            (t, i) =>
+              "<section><h2>" +
+              esc(t.name) +
+              '</h2><form class="row" data-action="policy"><input type="hidden" name="id" value="' +
+              t.id +
+              '">' +
+              Object.entries(t.policy)
+                .map(
+                  ([k, v]) =>
+                    "<label>" +
+                    esc(k) +
+                    (k === "route"
+                      ? '<select name="route">' +
+                        ["cheapest", "fastest", "quality"]
+                          .map(
+                            (x) =>
+                              "<option " +
+                              (x === v ? "selected" : "") +
+                              ">" +
+                              x +
+                              "</option>",
+                          )
+                          .join("") +
+                        "</select>"
+                      : '<input name="' + k + '" value="' + esc(v) + '">') +
+                    "</label>",
+                )
+                .join("") +
+              "<button>Save policy</button></form>" +
+              (i
+                ? '<p><button data-rotate="' +
+                  t.id +
+                  '">Rotate key</button></p>'
+                : "") +
+              "</section>",
+          )
+          .join("")
+      );
+    }
+    function lab() {
+      return (
+        "<section><h2>Refund classifier · live v" +
+        s.live +
+        "</h2>" +
+        s.versions
+          .map(
+            (v, i) =>
+              '<p><button data-promote="' +
+              (i + 1) +
+              '">Promote v' +
+              (i + 1) +
+              "</button> " +
+              esc(v) +
+              "</p>",
+          )
+          .join("") +
+        '<form data-action="version"><textarea required name="template" placeholder="Include {{request}}"></textarea><button>Add version</button></form></section><section><h2>Evaluation dataset</h2><form data-action="dataset"><textarea name="rows">' +
+        esc(JSON.stringify(s.dataset, null, 2)) +
+        '</textarea><button>Save dataset</button></form><hr><form class="row" data-action="eval"><select name="a">' +
+        options(1) +
+        '</select> vs <select name="b">' +
+        options(2) +
+        '</select><button>Compare on both models</button></form><small class="foot">' +
+        s.dataset.length +
+        " cases × 2 versions × 2 models = " +
+        4 * s.dataset.length +
+        " planned requests. Retries can use extra quota.</small></section>" +
+        '<div id="runs" aria-live="polite">' +
+        jobs("eval") +
+        " </div>"
+      );
+    }
+    function jobs(kind) {
+      return s.jobs
+        .filter((j) => j.kind === kind)
+        .map(
+          (j) =>
+            "<section><h2>" +
+            esc(j.order || "Comparison") +
+            " · " +
+            j.id.slice(0, 8) +
+            "</h2>" +
+            (j.pending
+              ? "Running… Results will update automatically."
+              : j.error
+                ? esc(j.error)
+                : j.result.rows
+                  ? table(
+                      [
+                        "Version",
+                        "Model",
+                        "Accuracy",
+                        "Mean latency",
+                        "Total spend",
+                        "Errors",
+                      ],
+                      j.result.rows.map((r) => [
+                        "v" + r.version,
+                        r.model,
+                        (100 * r.accuracy).toFixed(1) +
+                          "% (" +
+                          r.correct +
+                          "/" +
+                          r.total +
+                          ")",
+                        r.ms + " ms",
+                        money(r.inr),
+                        r.errors,
+                      ]),
+                    )
+                  : "<p>" +
+                    esc(j.result.reply) +
+                    "</p><pre>" +
+                    esc(JSON.stringify(j.result.steps, null, 2)) +
+                    "</pre>") +
+            "<details><summary>Gateway traces</summary>" +
+            traces(s.traces.filter((t) => t.job === j.id)) +
+            "</details></section>",
+        )
+        .join("");
+    }
+    function agent() {
+      return (
+        '<section><h2>Resolve a mock order</h2><form class="row" data-action="agent"><select name="order"><option value="T101">T101 · Delivered 3 days ago</option><option value="T102">T102 · Delivered 14 days ago</option><option value="T103">T103 · In transit</option></select><button>Request refund</button></form></section>' +
+        '<div id="runs" aria-live="polite">' +
+        jobs("agent") +
+        " </div>"
+      );
+    }
+
+    let pollTimer,
+      revision = 0;
+    function watch(current) {
+      clearTimeout(pollTimer);
+      if (tab < 2) return;
+      const kind = tab === 2 ? "eval" : "agent";
+      const pending = s.jobs.some((j) => j.kind === kind && j.pending);
+      const button = el("view").querySelector?.(
+        'form[data-action="' + kind + '"] button',
+      );
+      if (button) button.disabled = pending;
+      if (!pending) return;
+      pollTimer = setTimeout(async () => {
+        try {
+          const latest = await api("stats");
+          if (current !== revision || !el("runs")) return;
+          s = latest;
+          el("runs").innerHTML = jobs(kind);
+          watch(current);
+        } catch {
+          el("notice").textContent =
+            "Could not load results. Click Refresh to retry.";
+        }
+      }, 2200);
+    }
+    async function refresh(initial = false) {
+      const current = ++revision;
+      clearTimeout(pollTimer);
+
+      try {
+        const next = await api("stats");
+        if (current !== revision) return;
+        s = next;
+        el("login").hidden = true;
+        el("logout").hidden = false;
+        el("nav").style.display = "flex";
+        el("nav").innerHTML =
+          tabs
+            .map(
+              (x, i) =>
+                '<button data-tab="' +
+                i +
+                '" class="' +
+                (tab === i ? "active" : "") +
+                '">' +
+                x +
+                "</button>",
+            )
+            .join("") +
+          '<button data-refresh style="margin-left:auto">Refresh ↻</button>';
+        el("view").innerHTML =
+          "<h1>" + tabs[tab] + "</h1>" + [overview, teams, lab, agent][tab]();
+        watch(current);
+      } catch (e) {
+        if (initial && !s) el("login").hidden = false;
+        if (initial && e.message === "Sign in to continue.") return;
+        el("notice").textContent = e.message;
+      }
+    }
+    async function act(action, b) {
+      try {
+        const x = await api(action, b);
+        el("notice").textContent = x.api_key
+          ? "Copy this key now · " + x.api_key
+          : action === "eval" || action === "agent"
+            ? "Job started. Results appear below."
+            : "Saved";
+        await refresh();
+      } catch (e) {
+        el("notice").textContent = e.message;
+      }
+    }
+    document.onclick = (e) => {
+      const d = e.target.dataset;
+      if ("tab" in d) {
+        tab = +d.tab;
+        history.replaceState(null, "", "#" + routes[tab]);
+        el("notice").textContent = "";
+        refresh();
+      }
+      if ("refresh" in d) refresh();
+      if (d.promote) act("promote", { version: +d.promote });
+      if (d.rotate && confirm("Revoke the current key?"))
+        act("rotate", { id: d.rotate });
+    };
+    el("view").onsubmit = (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(e.target));
+      try {
+        for (const k of [
+          "a",
+          "b",
+          "rpm",
+          "token_budget",
+          "threshold",
+          "ttl",
+          "budget_inr",
+        ])
+          if (k in b) b[k] = Number(b[k]);
+        if ("blocked_topics" in b)
+          b.blocked_topics = b.blocked_topics
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+        if (b.rows) b.rows = JSON.parse(b.rows);
+        act(e.target.dataset.action, b);
+      } catch {
+        el("notice").textContent = "Check dataset JSON";
+      }
+    };
+    if (globalThis.location) refresh(true);
+  </script>
+</html>
