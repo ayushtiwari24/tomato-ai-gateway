@@ -94,3 +94,5 @@ process.on("message", async (m) => {
     } else out.write(JSON.stringify(m) + "\n");
   }
 });
+
+process.send({ ready: true });

@@ -166,8 +166,8 @@
       <h1>Gateway playground</h1>
       <p>
         Try a refund, interrupt a provider or compare models. This tab holds a
-        separate key for each test group. Tests use provider quota. Orders and
-        refunds are fictional.
+        separate one-hour key for each test group. Tests use provider quota.
+        Orders and refunds are fictional.
       </p>
       <div class="layout">
         <section>
@@ -185,6 +185,18 @@
           <button data-run="cache">
             Compare two refund questions<small
               >Check paraphrase reuse and token accounting.</small
+            >
+          </button>
+          <button data-run="streams">
+            Check JSON and streaming<small
+              >Four requests. Disable each provider in turn and check the
+              answer, usage and final SSE event.</small
+            >
+          </button>
+          <button data-run="copy">
+            Copy a team API key<small
+              >Use the standard team's key as a Bearer token in your own client.
+              This replaces the current clipboard.</small
             >
           </button>
           <button data-run="privacy">
@@ -363,6 +375,88 @@
           .join(" / ");
         return s;
       }
+      async function checkProviders() {
+        const { providers } = await request("/api/eval/providers");
+        const lines = [];
+        for (const disabled of providers) {
+          for (const stream of [false, true]) {
+            const res = await fetch("/v1/chat/completions", {
+              method: "POST",
+              credentials: "omit",
+              redirect: "error",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer " + key,
+                "X-Tomato-Chaos": "fail-provider=" + disabled,
+              },
+              body: JSON.stringify({
+                model: "auto",
+                stream,
+                max_tokens: 512,
+                messages: [{ role: "user", content: "Reply with just OK." }],
+              }),
+            });
+            if (!res.ok)
+              throw Error(
+                "HTTP " + res.status + " with " + disabled + " disabled",
+              );
+            let content = "",
+              tokens = 0;
+            if (stream) {
+              if (
+                !res.headers.get("content-type")?.includes("text/event-stream")
+              )
+                throw Error("Expected SSE");
+              const events = (await res.text())
+                .split(/\r?\n/)
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.slice(5).trim());
+              if (events.pop() !== "[DONE]")
+                throw Error("Stream did not finish");
+              for (const event of events) {
+                const chunk = JSON.parse(event);
+                content += chunk.choices?.[0]?.delta?.content || "";
+                tokens =
+                  (chunk.usage || chunk.x_groq?.usage)?.total_tokens || tokens;
+              }
+            } else {
+              const data = await res.json();
+              content = data.choices[0].message.content;
+              tokens = data.usage.total_tokens;
+            }
+            let trace;
+            for (let attempt = 0; attempt < 6 && !trace; attempt++) {
+              if (attempt) await wait(100);
+              trace = (await report()).traces.find(
+                (t) => t.id === res.headers.get("x-request-id"),
+              );
+            }
+            if (
+              !content?.trim() ||
+              !tokens ||
+              !trace ||
+              trace.status !== 200 ||
+              trace.provider === disabled ||
+              trace.tokens !== tokens
+            )
+              throw Error(
+                "Could not verify " + disabled + " failover or usage",
+              );
+            lines.push(
+              (stream ? "SSE" : "JSON") +
+                " via " +
+                trace.provider +
+                " with " +
+                disabled +
+                " disabled, " +
+                tokens +
+                " tokens",
+            );
+            $("result").textContent = lines.join("\n");
+          }
+        }
+        return lines.join("\n");
+      }
       async function run(test) {
         const mode =
           test === "spend" && group
@@ -370,9 +464,11 @@
             : ["ab", "shadow"].includes(test)
               ? test
               : "standard";
-        key = keys.get(mode);
+        const saved = keys.get(mode);
+        key = saved?.until > Date.now() ? saved.key : null;
         if (!key) {
           const j = await request("/api/eval/team", {
+            playground: true,
             name: "Playground " + mode,
             budget_inr: 1,
             rpm: 20,
@@ -380,9 +476,18 @@
             shadow_percent: mode === "shadow" ? 100 : 0,
           });
           key = j.api_key;
-          keys.set(mode, key);
+          keys.set(mode, { key, until: Date.now() + 3590000 });
         }
         group = mode;
+        if (test === "streams") return checkProviders();
+        if (test === "copy") {
+          try {
+            await navigator.clipboard.writeText(key);
+          } catch {
+            return "Clipboard unavailable. POST {} to /api/eval/team and use the api_key in the response.";
+          }
+          return "Team key copied. Use Authorization: Bearer <key> with POST /v1/chat/completions. This key expires one hour after creation. Keep it private.";
+        }
         const simple = "Reply with just OK.";
         if (test === "refund") {
           const job = await request("/api/eval/refund", { order: "T101" });

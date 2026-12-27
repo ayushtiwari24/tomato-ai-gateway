@@ -51,9 +51,10 @@ async function issue(id) {
   await save();
   return { api_key };
 }
-export function create(input) {
+export function create(input, expiresAt) {
   const id = randomUUID();
   db.teams[id] = {
+    ...(expiresAt ? { expiresAt } : {}),
     id,
     name: clean(
       String(input.name || "Team " + (Object.keys(db.teams).length + 1)),
@@ -91,22 +92,71 @@ const childEnv = {
   SystemRoot: env.SystemRoot || "",
   PATH: env.PATH,
 };
-const workers = ["agent", "eval"].map(() =>
-  fork(new URL("./jobs.js", import.meta.url), [], {
-    env: { ...childEnv, JOB_WORKER: "1" },
-    execArgv: [],
-  }),
-);
-const trace = fork(new URL("./traces.js", import.meta.url), [], {
-  env: remote
-    ? {
-        ...childEnv,
-        DATABASE_URL: env.DATABASE_URL,
-        SUPABASE_CA_BASE64: env.SUPABASE_CA_BASE64 || "",
+
+const workers = [];
+let trace,
+  stopping = false;
+const live = new Set();
+const kinds = ["agent", "eval", "trace"];
+export function readiness() {
+  const missing = kinds.filter((kind) => !live.has(kind));
+  return { ok: !missing.length, missing };
+}
+function spawnWorker(kind, attempt = 0) {
+  if (stopping) return;
+  const isTrace = kind === "trace";
+  const child = fork(
+    new URL(isTrace ? "./traces.js" : "./jobs.js", import.meta.url),
+    [],
+    {
+      env: !isTrace
+        ? { ...childEnv, JOB_WORKER: "1" }
+        : remote
+          ? {
+              ...childEnv,
+              DATABASE_URL: env.DATABASE_URL,
+              SUPABASE_CA_BASE64: env.SUPABASE_CA_BASE64 || "",
+            }
+          : childEnv,
+
+      execArgv: [],
+    },
+  );
+  if (isTrace) trace = child;
+  else workers[kinds.indexOf(kind)] = child;
+  const started = Date.now();
+  child.on("message", (m) => {
+    if (m.ready) {
+      live.add(kind);
+      return;
+    }
+    if (isTrace) waiting.get(m.query)?.(m.stats);
+    else void onJob(child, m);
+  });
+  child.on("error", () => {
+    if (child.connected) child.kill();
+  });
+  child.once("close", () => {
+    live.delete(kind);
+    if (stopping) return;
+    if (!isTrace) {
+      const job = db.jobs.find((j) => j.pending && j.kind === kind);
+      if (job) {
+        job.pending = false;
+        job.error = "Worker stopped. Check receipt before retrying.";
+        void save();
       }
-    : childEnv,
-  execArgv: [],
-});
+    } else {
+      for (const finishQuery of waiting.values()) finishQuery(null);
+    }
+    const n = Date.now() - started > 30000 ? 0 : Math.min(attempt, 6);
+    setTimeout(
+      () => spawnWorker(kind, n + 1),
+      Math.min(10000, 250 * 2 ** n),
+    ).unref();
+  });
+  return child;
+}
 const waiting = new Map();
 export async function countStoredTraces(ids) {
   if (!client) return null;
@@ -129,7 +179,7 @@ export function record(t) {
     if (e) dropped++;
   });
 }
-trace.on("message", (m) => waiting.get(m.query)?.(m.stats));
+
 export function stats(teamId, range) {
   if (!trace.connected) fail(503, "trace_worker_offline");
   return new Promise((resolve, reject) => {
@@ -141,9 +191,15 @@ export function stats(teamId, range) {
     waiting.set(query, (s) => {
       clearTimeout(timer);
       waiting.delete(query);
-      resolve(s);
+      if (s) resolve(s);
+      else
+        reject(
+          Object.assign(Error(), { status: 503, code: "trace_worker_offline" }),
+        );
     });
-    trace.send({ query, teamId, range });
+    trace.send({ query, teamId, range }, (err) => {
+      if (err) waiting.get(query)?.(null);
+    });
   });
 }
 export async function spend(teamId, range) {
@@ -156,21 +212,22 @@ export async function spend(teamId, range) {
     requests: Number(x.requests),
   }));
 }
-for (const w of workers)
-  w.on("message", async (m) => {
-    if (m.rid) {
-      db.refunds[m.id] ??= { receipt: randomUUID(), inr: m.inr };
-      await save();
-      w.send({ rid: m.rid, receipt: db.refunds[m.id] });
-      return;
-    }
-    const job = db.jobs.find((j) => j.id === m.id);
-    if (job) {
-      Object.assign(job, m, { pending: false });
-      await save();
-    }
-  });
+async function onJob(w, m) {
+  if (m.rid) {
+    db.refunds[m.id] ??= { receipt: randomUUID(), inr: m.inr };
+    await save();
+    if (w.connected) w.send({ rid: m.rid, receipt: db.refunds[m.id] });
+    return;
+  }
+  const job = db.jobs.find((j) => j.id === m.id);
+  if (job) {
+    Object.assign(job, m, { pending: false });
+    await save();
+  }
+}
+for (const kind of kinds) spawnWorker(kind);
 export function finish() {
+  stopping = true;
   for (const w of [...workers, trace]) w.kill();
   client?.end();
 }

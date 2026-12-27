@@ -3,7 +3,20 @@ import assert from "node:assert/strict";
 import { start } from "./harness.js";
 import { setTimeout as wait } from "node:timers/promises";
 import fs from "node:fs";
+import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { once } from "node:events";
+const originalFork = cp.fork;
+let traceChild;
+cp.fork = (path, ...args) => {
+  const child = originalFork(path, ...args);
+  if (String(path).endsWith("/traces.js")) traceChild = child;
+  return child;
+};
+syncBuiltinESMExports();
 const { base, call, json, team, chat, close, stats, seen, dir } = await start();
+cp.fork = originalFork;
+syncBuiltinESMExports();
 after(close);
 const secondary =
   process.env.SECOND_PROVIDER === "gemini" ? "gemini" : "openai";
@@ -393,6 +406,7 @@ test("review page drives refund tools, chaos, privacy, cache and charged shadow 
   assert.doesNotMatch(seen.at(-1).body.messages[0].content, /नौ आठ/);
   await run("cache");
   assert.equal((await report()).traces[0].hit, true);
+  assert.equal((await run("streams")).split("\n").length, 4);
   await run("shadow");
   const s = await report();
   assert.equal(s.requests, 1);
@@ -440,5 +454,131 @@ test("A/B sticky assignment, isolation, MCP negotiation and IST boundaries", asy
       dayRange("yesterday", Date.parse("2026-12-27T18:30:00Z"))[0],
     ).toISOString(),
     "2026-12-26T18:30:00.000Z",
+  );
+});
+
+test("metadata bypass and FAQ meaning boundaries", async () => {
+  const key = await team();
+  const ask = async (q) => (await chat(key, q)).headers.get("x-cache");
+  for (const name of ["A", "B"]) {
+    const r = await chat(key, "unused", {
+      messages: [{ role: "user", name, content: "What is my name?" }],
+    });
+    assert.equal(r.headers.get("x-cache"), "BYPASS");
+  }
+  for (const [a, b] of [
+    ["How do I get a refund?", "What is the process for getting a refund?"],
+    ["How long does a refund take?", "What is the refund processing time?"],
+    ["Can I return this order?", "Can I send this order back?"],
+  ]) {
+    assert.equal(await ask(a), "MISS");
+    assert.equal(await ask(b), "HIT");
+  }
+  for (const text of [
+    "Can I return this order? Answer in French",
+    "Can I return this order? Answer in German",
+    "How do I avoid a refund?",
+    "Can I return this damaged order?",
+  ])
+    assert.equal(await ask(text), "MISS");
+});
+test("small INR budgets constrain defaults without changing explicit caps", async () => {
+  for (const amount of [0.01, 0.05]) {
+    const key = await team({ budget_inr: amount });
+    const r = await chat(key, "Say OK");
+    assert.equal(r.status, 200);
+    const cap = Number(r.headers.get("x-tomato-max-tokens") ?? 512);
+    const { providers } = await import("./providers.js");
+    const { model, ...payload } = seen.at(-1).body;
+    const bytes =
+      Buffer.byteLength(JSON.stringify({ ...payload, max_tokens: 512 })) + 80;
+    assert.ok(cap > 0 && cap <= 512);
+    assert.ok(
+      providers.every((p) => p.input * bytes + p.output * cap <= amount * 1e6),
+    );
+    assert.ok(
+      cap === 512 ||
+        providers.some(
+          (p) => p.input * bytes + p.output * (cap + 1) > amount * 1e6,
+        ),
+    );
+    assert.equal(seen.at(-1).body.max_tokens, cap);
+    assert.equal(
+      (await chat(key, "Other query", { max_tokens: 2048 })).status,
+      429,
+    );
+  }
+});
+test("expired keys lose access and cleanup preserves billed spend", async () => {
+  const { db } = await import("./control.js");
+  const { hash } = await import("./policy.js");
+  const key = await team({ playground: true });
+  const t = db.teams[db.keys[hash(key)]];
+  assert.ok(t.expiresAt - Date.now() <= 3600000);
+  await chat(key, "hello");
+  const spent = t.micro;
+  t.expiresAt = Date.now() - 301000;
+  assert.equal((await chat(key, "again")).status, 401);
+  assert.equal((await call("/v1/team/metrics", undefined, key)).status, 401);
+  await team();
+  assert.equal(db.teams[t.id], undefined);
+  assert.equal(db.retiredMicro, spent);
+});
+test("trace failure degrades readiness, preserves inference and self-heals", async () => {
+  const stopped = once(traceChild, "close");
+  traceChild.kill();
+  await stopped;
+  assert.equal((await call("/health")).status, 503);
+  assert.equal((await chat(k, "probe")).status, 200);
+  for (let i = 0; i < 150; i++) {
+    if ((await call("/ready")).ok) break;
+    await wait(50);
+  }
+  assert.equal((await call("/ready")).status, 200);
+  assert.equal((await call("/admin/stats", {})).status, 200);
+});
+
+test("40 teams isolate FAQ hits, usage and traces across 50 simultaneous streams", async () => {
+  const keys = await Promise.all(
+    Array.from({ length: 40 }, () => team({ rpm: 5 })),
+  );
+  assert.equal(new Set(keys).size, 40);
+  for (const [text, state] of [
+    ["How do I get a refund?", "MISS"],
+    ["How can I obtain a reimbursement?", "HIT"],
+  ]) {
+    await Promise.all(
+      keys.map(async (key) => {
+        const res = await chat(key, text);
+        assert.equal(res.headers.get("x-cache"), state);
+        await res.text();
+      }),
+    );
+  }
+  await Promise.all(
+    Array.from({ length: 50 }, async (_, i) => {
+      const res = await chat(
+        keys[i % 40],
+        "ping",
+        { stream: true },
+        { "X-Tomato-Chaos": "fail-provider=" + (i % 2 ? secondary : "groq") },
+      );
+      assert.equal(res.status, 200);
+      const data = await res.text();
+      assert.ok(data.includes("[DONE]") && data.includes("total_tokens"));
+    }),
+  );
+  const groups = await Promise.all(
+    keys.map(
+      async (key) => (await json("/v1/team/metrics", undefined, key)).traces,
+    ),
+  );
+  assert.equal(groups.flat().length, 130);
+  assert.equal(new Set(groups.flat().map((r) => r.team)).size, 40);
+  for (const rows of groups)
+    assert.equal(new Set(rows.map((r) => r.team)).size, 1);
+  assert.equal(
+    groups.flat().reduce((sum, r) => sum + r.tokens, 0),
+    1350,
   );
 });

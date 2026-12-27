@@ -339,8 +339,12 @@
   <main>
     <form id="login" hidden>
       <section>
-        <h1>Platform console</h1>
+        <h1>Tomato AI Gateway</h1>
         <p id="reviewLink" hidden>
+          <span style="display: block; margin-bottom: 12px"
+            >The playground creates its own team key. Open it to run tests or
+            copy a key for your API client.</span
+          >
           <a
             style="
               display: block;
@@ -356,7 +360,7 @@
             >Try the gateway without signing in →</a
           >
         </p>
-        <p id="hint">Enter the administrator token.</p>
+        <p id="hint">Administrators only · Enter the console token.</p>
         <input type="password" required id="token" placeholder="Admin token" />
         <button>Sign in</button>
       </section>

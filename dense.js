@@ -38,6 +38,12 @@ export function intent(s) {
     .trim()
     .replace(/[?.!]+$/, "");
   if (
+    /^(?:can|may) i (?:return (?:this|my|an) order|send (?:this|my|an) order back)$/.test(
+      q,
+    )
+  )
+    return "return_eligibility";
+  if (
     /^(?:how (?:do|can) i (?:get|request|obtain) (?:a )?(?:refund|reimbursement)|how to (?:request|get) a refund|what is the process (?:for getting|to request) a refund)$/.test(
       q,
     )

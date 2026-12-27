@@ -159,3 +159,5 @@ if (process.env.JOB_WORKER)
       process.send({ id: job.id, error: "Job failed. Check gateway traces." });
     }
   });
+
+if (process.env.JOB_WORKER) process.send({ ready: true });

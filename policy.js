@@ -142,14 +142,18 @@ const groups = [
 const vocab = new Map(
   groups.flatMap((g) => g.split(" ").map((w) => [w, g.split(" ")[0]])),
 );
-function embed(s) {
+function embed(s, faq) {
   const words = s.toLowerCase().match(/[\p{L}\p{M}\d]+/gu) || [];
   const axes = words
     .filter(
       (w) => !["a", "an", "the", "please", "my", "i", "can", "do"].includes(w),
     )
     .map((w) => vocab.get(w) || w);
+  // A vetted intent is a shared feature. Only the exact FAQ grammar can
+  // activate it. Retain lexical features so threshold 1 still distinguishes wording.
+  if (faq) axes.splice(0, axes.length, "intent:" + faq);
   const v = new Map();
+  if (faq) v.set("intent:" + faq, 2);
   for (const w of axes) v.set(w, (v.get(w) || 0) + 1);
   for (const w of words)
     v.set("surface:" + w, (v.get("surface:" + w) || 0) + 0.12);
@@ -162,6 +166,9 @@ export async function lookup(cache, team, body, p, skip) {
     !p.ttl ||
     body.messages.length !== 1 ||
     body.messages[0].role !== "user" ||
+    Object.keys(body.messages[0]).some(
+      (k) => k !== "role" && k !== "content",
+    ) ||
     body.tools ||
     body.response_format ||
     body.stream ||
@@ -177,10 +184,10 @@ export async function lookup(cache, team, body, p, skip) {
     /\[|today|now|latest|current|balance|\d/i.test(s)
   )
     return {};
-  const scope = hash([team, p, settings]),
-    e = embed(s);
-  if (!e.n || !e.axes.length) return {};
   const faq = intent(s);
+  const scope = hash([team, p, settings]),
+    e = embed(s, faq);
+  if (!e.n || !e.axes.length) return {};
   const dense = faq ? await vector(s) : null;
   for (const row of cache) {
     if (row.scope !== scope || row.until < Date.now()) continue;

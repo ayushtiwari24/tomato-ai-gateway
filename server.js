@@ -20,6 +20,7 @@ import {
   create,
   stats,
   spend,
+  readiness,
 } from "./control.js";
 import { experiment, scheduleShadow } from "./experiments.js";
 import { rpc } from "./mcp.js";
@@ -42,6 +43,36 @@ const reviewer = fs.readFileSync(new URL("./review.html", import.meta.url));
 const windows = new Map(),
   holds = new Map(),
   cache = [];
+function activeTeam(digest) {
+  const team = db.teams[db.keys[digest]];
+  return team && (!team.expiresAt || team.expiresAt > Date.now())
+    ? team.id
+    : undefined;
+}
+// Expire access immediately. Keep a grace period for outstanding requests
+// and move settled spend into a cumulative ledger before reclaiming slots.
+function reclaim() {
+  const cutoff = Date.now() - 300000;
+  for (const team of Object.values(db.teams)) {
+    const id = team.id;
+    if (
+      !team.expiresAt ||
+      team.expiresAt > cutoff ||
+      holds.get(id)?.tokens ||
+      db.jobs.some((j) => j.owner === id && j.pending)
+    )
+      continue;
+    for (const [digest, owner] of Object.entries(db.keys)) {
+      if (owner === id) {
+        delete db.keys[digest];
+        windows.delete(digest);
+      }
+    }
+    holds.delete(id);
+    db.retiredMicro = (db.retiredMicro || 0) + team.micro;
+    delete db.teams[id];
+  }
+}
 function send(res, obj, status = 200) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(obj));
@@ -75,7 +106,10 @@ function reserve(team, list, body, count) {
       ),
     ),
   );
-  const spent = Object.values(db.teams).reduce((sum, x) => sum + x.micro, 0);
+  const spent = Object.values(db.teams).reduce(
+    (sum, x) => sum + x.micro,
+    db.retiredMicro || 0,
+  );
   const reserved = [...holds.values()].reduce((sum, x) => sum + x.micro, 0);
   if (spent + reserved + micro > Number(env.GLOBAL_BUDGET_INR || 50) * 1e6)
     fail(429, "platform_budget_exceeded");
@@ -114,7 +148,7 @@ async function settle(team, t, u, provider) {
 async function chat(req, res, t, token) {
   if (!token) fail(401, "invalid_api_key");
   const k = hash(token),
-    team = db.teams[db.keys[k]];
+    team = db.teams[activeTeam(k)];
   if (!team) fail(401, "invalid_api_key");
   t.team = team.id;
   const p = team.policy,
@@ -264,6 +298,29 @@ async function chat(req, res, t, token) {
       created: Math.floor(now / 1000),
       usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     });
+  }
+  // An explicit output limit is a caller contract. Only the default can
+  // shrink to fit the remaining INR allowance, including fallback and repair.
+  if (b.max_tokens == null && b.max_completion_tokens == null) {
+    const available =
+      p.budget_inr * 1e6 - team.micro - (holds.get(team.id)?.micro || 0);
+    const rounds = valid ? 2 : 1;
+    const input =
+      Buffer.byteLength(JSON.stringify(body)) + 64 + 16 * body.messages.length;
+    const room = Math.min(
+      ...list.map((x) =>
+        Math.floor(
+          (available - x.input * (input * rounds + (valid ? 1400 : 0))) /
+            (rounds * x.output),
+        ),
+      ),
+    );
+    if (room < 1) fail(429, "budget_exceeded");
+    if (room < body.max_tokens) {
+      body.max_tokens = room;
+      res.setHeader("X-Tomato-Max-Tokens", String(room));
+      t.outputCap = room;
+    }
   }
   const release = reserve(team, list, body, valid ? 2 : 1);
   function chunk(obj) {
@@ -417,15 +474,21 @@ export const server = http.createServer(async (req, res) => {
       });
       return res.end(path === "/" ? html : reviewer);
     }
-    if (path === "/health")
-      return send(res, {
-        ok: true,
-        demo: !!env.DEMO,
-        release: "1.1.0",
-        review: hooks,
-      });
+    if (path === "/ready" || path === "/health") {
+      const state = readiness();
+      return send(
+        res,
+        {
+          ...state,
+          demo: !!env.DEMO,
+          release: "1.2.0",
+          review: hooks,
+        },
+        state.ok ? 200 : 503,
+      );
+    }
     if (hooks && path === "/api/eval/refund") {
-      const id = token && db.keys[hash(token)];
+      const id = token && activeTeam(hash(token));
       if (!id) fail(401, "invalid_api_key");
       if (post) {
         const { order } = await read(req);
@@ -446,7 +509,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (path === "/mcp" || path === "/v1/team/metrics") {
       const root = token === env.ADMIN_TOKEN,
-        teamId = token && db.keys[hash(token)];
+        teamId = token && activeTeam(hash(token));
       if (!root && !teamId) fail(401, "invalid_api_key");
       if (path === "/v1/team/metrics") {
         if (!teamId) fail(403, "team_key_required");
@@ -493,9 +556,16 @@ export const server = http.createServer(async (req, res) => {
     }
     if (hooks && post && path === "/api/eval/team") {
       const input = await read(req);
+      reclaim();
       if (Object.keys(db.teams).length >= Number(env.MAX_TEAMS || 200))
         fail(429, "team_capacity");
-      return send(res, await create(input));
+      return send(
+        res,
+        await create(
+          input,
+          Date.now() + (input.playground === true ? 1 : 168) * 3600000,
+        ),
+      );
     }
     if (hooks && req.method === "GET" && path === "/api/eval/providers")
       return send(res, { providers: providers.map((p) => p.name) });
