@@ -4,6 +4,15 @@
 
 Tomato puts one chat endpoint in front of Groq and Gemini. Teams set their own routing policy, spending limits and blocked topics. A refund service uses the same endpoint for every model call, including tool selection.
 
+## Test logins
+
+| Interface | Access |
+| --- | --- |
+| Hosted playground | No login. Running a test creates a team key automatically. |
+| Hosted API | Send `POST /api/eval/team` with `{}` to get a bearer key. |
+| Local console after `npm run demo` | Enter `local-only` in the token field. No username is required. |
+| Hosted admin console | Private. Use the local demo to review admin features. |
+
 ## Try the deployed service
 
 Open the playground and select **Resolve refund**. Order T101 was delivered three days ago. The agent must read the order before it can issue the mock refund. Repeat the request and compare the receipt IDs. A second request should return the existing receipt.
@@ -50,6 +59,19 @@ Open http://127.0.0.1:8080 with the local demo password `local-only`. This loopb
 - **Refund agent** also accepts T102 (outside the seven-day window) and T103 (in transit).
 - **Overview** lists spend, latency, errors, cache hits and the latest 100 traces. Metrics use a rolling window of 5,000 events.
 
+## Feature status
+
+| Area | Implementation | Evidence and limits |
+| --- | --- | --- |
+| Chat and routing | JSON, SSE, function tools, cheapest, fastest and quality policies | Both live providers passed JSON and streaming failover. Local tests simulate throttling, timeouts and breaker recovery. |
+| Limits | Per-key RPM and per-team token and INR budgets | Local tests cover concurrent reservations and low balances. RPM windows reset on restart. |
+| Semantic cache | Team-scoped vectors, threshold, TTL and hit rate | Live refund paraphrases hit the sparse cache. MiniLM is optional and unverified on Render. |
+| Guardrails | Contact and ID redaction, Hindi digit words, blocked topics and JSON Schema validation | Pattern-based detection. A fixture forces an invalid first answer to test repair. |
+| Prompts and evals | Variable substitution, promotion, editable dataset and two-model comparison | Recorded run below. Use Prompt lab to rerun the comparison. |
+| Tracing and admin | Worker queue, traces, latency percentiles, errors, spend, keys and policies | Worker recovery tested locally. A crash can lose queued events. |
+| Refund agent | `lookup_order` and `issue_refund` take `order_id` | Live T101 tool loop against mock orders. No payment processor is connected. |
+| Experiments and MCP | Shadow comparison, A/B metrics and `team_spend` | Tested through the hosted playground with team-scoped access. |
+
 ## Experiments
 
 Set one option at a time in the team creation body or the console.
@@ -88,6 +110,8 @@ The difference is calculated per request before taking percentiles. It excludes 
 
 ## Deployment and tests
 
+The [environment template](.env.example) lists the settings for live mode. The local demo needs no secrets.
+
 Copy `.env.example` to `.env`. Set a random `ADMIN_TOKEN` of at least 20 characters, `SECOND_PROVIDER=gemini`, `GROQ_API_KEY` and `GEMINI_API_KEY`. Adjust prices to match the provider contracts in INR per million tokens. An OpenAI adapter is also available with `SECOND_PROVIDER=openai` and `OPENAI_API_KEY`.
 
 For PostgreSQL use the Supabase session pooler URI on port 5432 as `DATABASE_URL`. Save the project CA as `prod-ca-2021.crt` beside package.json or set `SUPABASE_CA_BASE64` to the base64 encoding of the certificate. TLS verification stays enabled. Without a database URL the gateway uses local storage.
@@ -105,3 +129,13 @@ The Docker image runs a single gateway and three worker processes. The Render bl
 | `node smoke.js` | Remote JSON and streaming checks with `GATEWAY_URL` and `ALLOW_LIVE_CALLS=yes` |
 
 Live calls consume provider quota. Enable `EVAL_HOOKS=true` only during evaluation. This allows anonymous team creation and request-scoped chaos. The deployment caps active teams at 200 including the refund lab, and cumulative estimated spend at INR 50. The ledger retains expired team charges. These application limits cannot enforce provider-side billing limits.
+
+## AI usage log
+
+Development on 27 December 2026 used OpenAI Codex for substantial implementation and testing. Groq and Gemini served as runtime providers for the live checks.
+
+| Stage | AI assistance | Checks and decisions |
+| --- | --- | --- |
+| Implementation | Codex wrote gateway, control plane, worker, console and refund-agent code, test fixtures and deployment configuration. | The project owner chose the hosting constraints, configured provider and database credentials and ran live checks. |
+| Review | Codex tested cache isolation, small budgets, concurrent streams and worker failure, then implemented fixes and regression tests. | The suite covers metadata bypass, budget caps, worker recovery and a 40-team simulation. |
+| Release | Codex revised documentation, published the code and deployed the approved release on Render. | Browser checks exercised the public playground, including failover, refund tools, cache hits and spend reporting. |

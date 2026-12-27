@@ -4,6 +4,51 @@
 
 One Node HTTP server owns the gateway and control plane modules. They share a single writer for team balances and settings. Three separate child processes run the trace consumer, evaluation runner and refund agent. The workers receive no provider credentials. Each job uses a scoped team key to call the same HTTP chat endpoint as external clients. Control messages and trace events travel over Node IPC.
 
+## Request and worker diagram
+
+```mermaid
+flowchart TD
+    Caller[API client or playground] --> Gateway
+    Console[Admin console] --> Control
+    subgraph Node[Node HTTP process]
+        Control[Control plane] --> State[Team policies and accounting]
+        Gateway[Chat gateway] <--> State
+        Gateway <--> Cache[In-memory FAQ cache]
+    end
+    Control -->|IPC job| Eval[Eval worker]
+    Control -->|IPC job| Agent[Refund worker]
+    Agent -->|HTTP chat| Gateway
+    Eval -->|HTTP chat| Gateway
+    Gateway -->|Redacted request| Providers[Groq or Gemini]
+    Gateway -->|Metadata only| Queue[Bounded IPC queue]
+    Queue --> Trace[Trace worker]
+    Trace --> Events[(tomato.trace_events)]
+    State --> Snapshot[(tomato.gateway_state)]
+```
+
+## Data model
+
+[`schema.sql`](schema.sql) creates two tables. The control plane loads the singleton snapshot into memory at startup. The application enforces relationships between the JSON collections.
+
+| Storage | Key and contents | Relationship |
+| --- | --- | --- |
+| `tomato.gateway_state` | `singleton=true`, JSONB `snapshot`, `updated_at` | One cumulative snapshot. A session advisory lock allows one writer. |
+| `snapshot.teams` and `snapshot.keys` | Team UUID, name, policy, usage in tokens and micro-rupees, optional expiry. Key digests map to team IDs. | Rotation removes the old digest. Cleanup moves expired team spend to `retiredMicro`. |
+| `snapshot.versions`, `live`, `dataset` | Templates numbered from one, promoted version number and request/expected-label pairs | Promotion moves the pointer. An evaluation receives a copy of both templates and the cases. |
+| `snapshot.jobs` and `snapshot.refunds` | Recent jobs identified by UUID, receipts indexed by mock order ID | A job groups model calls. Repeated eligible requests for one order reuse the receipt. |
+| `tomato.trace_events` | `request_id` UUID primary key, `received_at`, JSONB `event` | Each event records timing, attempts, usage, cost and outcome. Team, job and shadow parent IDs link related calls when available. |
+
+The mock orders are fixtures in `jobs.js`. RPM windows, reservations, circuit state, cache entries and console sessions live in memory. File mode uses `state.json` and `traces.ndjson`.
+
+## Trade-offs
+
+| Choice | Benefit | Cost |
+| --- | --- | --- |
+| Single writer and full snapshots | Simple ordering for policy changes and concurrent spending | Writes grow with team count. Overlapping writers cannot start. |
+| Bounded IPC for traces | Inference does not wait for trace inserts | Worker failure can lose events. Trace-based spend can lag the ledger. |
+| Narrow FAQ grammar | Reduces answer reuse across unrelated questions | Valid paraphrases outside the grammar can miss. |
+| Buffer schema responses | Invalid output can be repaired before the client sees it | Structured streams have a longer time to first content. |
+
 ## Where does the hot path end?
 
 1. server.js authenticates the hashed bearer key, checks a rolling 60-second window, expands any promoted prompt, enforces literal blocked topics, and redacts values before outbound requests. Patterns include phones with Devanagari digits, PAN, Aadhaar and email. These are heuristics. Do not put personal data in field names. Traces omit prompts, tool arguments, credentials, upstream error bodies and completions.
