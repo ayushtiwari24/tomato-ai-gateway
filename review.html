@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tomato · Gateway playground</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f7f2;
+        color: #172f29;
+        font: 15px/1.5 system-ui;
+      }
+      header {
+        background: #162d26;
+        color: white;
+        padding: 16px 6%;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      header b {
+        font-size: 20px;
+      }
+      header b:before {
+        content: "";
+        display: inline-block;
+        background: tomato;
+        border-radius: 50%;
+        width: 17px;
+        height: 17px;
+        margin-right: 8px;
+      }
+      header a {
+        color: #fff;
+        margin-left: auto;
+      }
+      a {
+        color: #17644b;
+      }
+      main {
+        max-width: 1120px;
+        padding: 28px 5%;
+        margin: auto;
+      }
+      h1 {
+        font-size: clamp(29px, 4vw, 44px);
+        letter-spacing: -1.5px;
+        margin: 8px 0;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0 0 10px;
+      }
+      p {
+        margin: 4px 0 14px;
+        color: #52665c;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr 1.2fr;
+        gap: 16px;
+        margin-top: 22px;
+      }
+      section {
+        min-width: 0;
+        background: white;
+        border: 1px solid #dce3dc;
+        border-radius: 16px;
+        padding: 20px;
+        overflow: auto;
+        margin-bottom: 14px;
+      }
+      button,
+      select {
+        font: inherit;
+        padding: 10px;
+        border-radius: 8px;
+        border: 1px solid #d7dfd7;
+        background: #fff;
+        color: inherit;
+        cursor: pointer;
+        width: 100%;
+        margin-bottom: 9px;
+      }
+      button {
+        text-align: left;
+        font-weight: 600;
+      }
+      button:hover {
+        background: #e6f2ec;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      button.primary {
+        background: #186448;
+        color: white;
+      }
+      button small {
+        display: block;
+        font-weight: 400;
+        opacity: 0.85;
+      }
+      small {
+        font-size: 13px;
+      }
+      output {
+        display: block;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 15px;
+        background: #f2f6f2;
+        border-radius: 8px;
+        min-height: 100px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      td,
+      th {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid #edf0ed;
+      }
+      #totals {
+        font-size: 14px;
+        color: #17644b;
+        margin: 10px 0;
+      }
+      #mode {
+        font-size: 12px;
+        color: #e1efcc;
+      }
+      details {
+        margin-top: 10px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      @media (max-width: 760px) {
+        .layout {
+          display: block;
+        }
+        header {
+          flex-wrap: wrap;
+        }
+        section {
+          padding: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>Tomato</b><span id="mode"></span><a href="/">Admin console</a>
+    </header>
+    <main>
+      <h1>Gateway playground</h1>
+      <p>
+        Try a refund, interrupt a provider or compare models. This tab holds a
+        separate key for each test group. Tests use provider quota. Orders and
+        refunds are fictional.
+      </p>
+      <div class="layout">
+        <section>
+          <h2>Choose a test</h2>
+          <button class="primary" data-run="refund">
+            Resolve refund · ₹499<small
+              >T101 was delivered three days ago. Follow the tool calls.</small
+            >
+          </button>
+          <button data-run="fallback">
+            Disable Groq for one request<small
+              >Route an automatic request through the backup provider.</small
+            >
+          </button>
+          <button data-run="cache">
+            Compare two refund questions<small
+              >Check paraphrase reuse and token accounting.</small
+            >
+          </button>
+          <button data-run="privacy">
+            Redact Hindi contact details<small
+              >Test a synthetic phone number written in Hindi words.</small
+            >
+          </button>
+          <button data-run="shadow">
+            Compare a shadow response<small
+              >One primary call and one background candidate.</small
+            >
+          </button>
+          <button data-run="ab">
+            Run an A/B comparison<small
+              >Two cohorts with a 50% alternate allocation.</small
+            >
+          </button>
+          <button data-run="spend">
+            Ask MCP for today's spend<small
+              >Read this team's estimates for the current IST day.</small
+            >
+          </button>
+          <small
+            >Changing experiments creates a separate team. No admin credentials
+            are needed.</small
+          >
+        </section>
+        <section>
+          <h2 id="title">Request result</h2>
+          <output id="result" aria-live="polite"
+            >Select a test to run it against this gateway.</output
+          >
+          <div id="totals"></div>
+          <div id="comparisons"></div>
+          <h2>Team traces</h2>
+          <div id="traces"><p>No requests yet.</p></div>
+        </section>
+      </div>
+      <section>
+        <h2>Recorded evaluation · 27 Dec 2026</h2>
+        <p>
+          Three refund cases per model and version. Version 2 added an explicit
+          seven-day eligibility rule. Costs use configured token rates.
+        </p>
+        <table>
+          <tr>
+            <th>Prompt</th>
+            <th>Model</th>
+            <th>Correct</th>
+            <th>Mean latency</th>
+            <th>Estimated cost</th>
+          </tr>
+          <tr>
+            <td>v1</td>
+            <td>Groq GPT OSS 20B</td>
+            <td>2/3</td>
+            <td>629 ms</td>
+            <td>₹0.016625</td>
+          </tr>
+          <tr>
+            <td>v1</td>
+            <td>Gemini 3.1 Flash Lite</td>
+            <td>2/3</td>
+            <td>1348 ms</td>
+            <td>₹0.002508</td>
+          </tr>
+          <tr>
+            <td>v2</td>
+            <td>Groq GPT OSS 20B</td>
+            <td>3/3</td>
+            <td>487 ms</td>
+            <td>₹0.010987</td>
+          </tr>
+          <tr>
+            <td>v2</td>
+            <td>Gemini 3.1 Flash Lite</td>
+            <td>3/3</td>
+            <td>760 ms</td>
+            <td>₹0.002706</td>
+          </tr>
+        </table>
+      </section>
+      <a href="https://github.com/ayushtiwari24/tomato-ai-gateway"
+        >Source and setup guide</a
+      >
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        keys = new Map(),
+        wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      let key, group;
+      fetch("/health")
+        .then((r) => r.json())
+        .then(
+          (v) =>
+            ($("mode").textContent = v.demo
+              ? "SIMULATED PROVIDERS"
+              : "LIVE PROVIDERS"),
+        );
+      async function request(path, data, headers = {}) {
+        const r = await fetch(path, {
+          method: data ? "POST" : "GET",
+          credentials: "omit",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            ...(key ? { Authorization: "Bearer " + key } : {}),
+            ...headers,
+          },
+          body: data ? JSON.stringify(data) : undefined,
+        });
+        if (r.status === 202 && path === "/mcp") return;
+        const j = await r.json();
+        if (!r.ok) throw Error(j.error?.code || "Request failed");
+        return j;
+      }
+      const money = (n) => "₹" + n.toFixed(6);
+      const ask = async (content, headers = {}) =>
+        (
+          await request(
+            "/v1/chat/completions",
+            {
+              model: "auto",
+              messages: [{ role: "user", content }],
+              temperature: 0,
+              max_tokens: 512,
+            },
+            headers,
+          )
+        ).choices[0].message.content;
+      function table(id, rows) {
+        const t = document.createElement("table");
+        for (const row of rows) {
+          const tr = t.insertRow();
+          for (const cell of row) tr.insertCell().textContent = cell;
+        }
+        $(id).replaceChildren(t);
+      }
+      async function report() {
+        const s = await request("/v1/team/metrics");
+        $("totals").textContent =
+          s.requests +
+          " requests · p95 " +
+          (s.p95 ?? "—") +
+          " ms · " +
+          s.recovered +
+          " fallbacks";
+        table("traces", [
+          ["Route", "Result", "Cache", "Tokens", "Time", "Est. cost"],
+          ...s.traces.map((t) => [
+            t.comparison ? "Shadow" : t.arm || t.route,
+            t.provider || t.error,
+            t.cache,
+            t.tokens,
+            t.ms + " ms",
+            money(t.inr),
+          ]),
+        ]);
+        $("comparisons").textContent = s.experiments
+          .map(
+            (g) =>
+              g.label +
+              " · " +
+              g.provider +
+              " · " +
+              g.n +
+              " calls · " +
+              g.ms +
+              " ms mean · " +
+              g.errors +
+              " errors" +
+              (g.control
+                ? " · " + g.agree + " exact matches vs " + g.control
+                : ""),
+          )
+          .join(" / ");
+        return s;
+      }
+      async function run(test) {
+        const mode =
+          test === "spend" && group
+            ? group
+            : ["ab", "shadow"].includes(test)
+              ? test
+              : "standard";
+        key = keys.get(mode);
+        if (!key) {
+          const j = await request("/api/eval/team", {
+            name: "Playground " + mode,
+            budget_inr: 1,
+            rpm: 20,
+            ab_percent: mode === "ab" ? 50 : 0,
+            shadow_percent: mode === "shadow" ? 100 : 0,
+          });
+          key = j.api_key;
+          keys.set(mode, key);
+        }
+        group = mode;
+        const simple = "Reply with just OK.";
+        if (test === "refund") {
+          const job = await request("/api/eval/refund", { order: "T101" });
+          for (let i = 0; i < 100; i++) {
+            await wait(1200);
+            const j = await request("/api/eval/refund");
+            if (j.id !== job.id || j.error)
+              throw Error("Refund job failed. Inspect the team traces.");
+            if (!j.pending)
+              return (
+                j.result.steps
+                  .map((s) => s.name + " → " + JSON.stringify(s.result))
+                  .join("\n") +
+                "\n\n" +
+                j.result.reply
+              );
+          }
+          throw Error("Agent timed out");
+        }
+        if (test === "fallback")
+          return await ask(simple, { "X-Tomato-Chaos": "fail-provider=groq" });
+        if (test === "privacy") {
+          await ask(
+            "मेरा फोन नौ आठ सात छह पाँच चार तीन दो एक शून्य है। Reply with just OK.",
+          );
+          return (await report()).traces[0]?.redacted
+            ? "Redaction recorded before the provider call."
+            : "No redaction recorded.";
+        }
+        if (test === "cache") {
+          const style =
+            " Answer in a single short sentence. No examples or contact information.";
+          const a = await ask("How do I get a refund?" + style);
+          const b = await ask("How can I obtain a reimbursement?" + style);
+          return (
+            "Original · " +
+            a +
+            "\n\nParaphrase · " +
+            b +
+            "\n\nCheck the Cache column for a hit."
+          );
+        }
+        if (test === "shadow") {
+          const before = (await report()).traces[0]?.id;
+          const a = await ask(simple);
+          $("result").textContent =
+            "Primary answer · " + a + "\nWaiting for the candidate…";
+          for (let i = 0; i < 30; i++) {
+            await wait(1000);
+            const latest = (await report()).traces[0];
+            if (latest?.comparison && latest.id !== before)
+              return (
+                "Primary answer · " +
+                a +
+                "\nCandidate · " +
+                (latest.error ||
+                  (latest.comparison.agree ? "Exact match" : "Different text"))
+              );
+          }
+          throw Error("Candidate still pending");
+        }
+        if (test === "ab") {
+          const a = await ask(simple, { "X-Tomato-Subject": "cohort-one" });
+          const b = await ask(simple, { "X-Tomato-Subject": "cohort-two" });
+          return (
+            "Cohort one · " +
+            a +
+            "\nCohort two · " +
+            b +
+            "\nStable assignment can place both in the same arm."
+          );
+        }
+        const rpc = (id, method, params) =>
+          request(
+            "/mcp",
+            { jsonrpc: "2.0", id, method, params },
+            { Accept: "application/json, text/event-stream" },
+          );
+        await rpc(1, "initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "playground", version: "1" },
+        });
+        await request(
+          "/mcp",
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { Accept: "application/json, text/event-stream" },
+        );
+        const reply = await rpc(2, "tools/call", {
+          name: "team_spend",
+          arguments: { day: "today" },
+        });
+        return JSON.stringify(reply.result.structuredContent, null, 2);
+      }
+      document.querySelectorAll("button").forEach(
+        (btn) =>
+          (btn.onclick = async () => {
+            document
+              .querySelectorAll("button")
+              .forEach((x) => (x.disabled = true));
+            $("title").textContent = btn.firstChild.textContent;
+            $("result").textContent = "Running…";
+            try {
+              $("result").textContent = await run(btn.dataset.run);
+            } catch (e) {
+              $("result").textContent = e.message;
+            } finally {
+              if (key) await report().catch(() => {});
+              document
+                .querySelectorAll("button")
+                .forEach((x) => (x.disabled = false));
+            }
+          }),
+      );
+    </script>
+  </body>
+</html>

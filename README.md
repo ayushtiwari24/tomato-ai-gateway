@@ -2,6 +2,26 @@
 
 A single-host Node.js prototype for routing team traffic through an OpenAI-compatible chat endpoint. The console manages policies, compares prompt versions and shows traces from a refund agent.
 
+## Review the deployment
+
+[Open the playground](https://tomato-ai-gateway-371c.onrender.com/review) · [Gateway base URL](https://tomato-ai-gateway-371c.onrender.com/) · [Provider discovery](https://tomato-ai-gateway-371c.onrender.com/api/eval/providers)
+
+Allow time for a cold start. Use the root URL for automated tests. The private console links to the public playground, which needs no admin credentials.
+
+1. Resolve T101. Check the lookup and receipt alongside the model calls. Disable Groq for a single request and look for a Gemini response and an increment in recovered requests.
+2. Compare two refund questions. A hit should cost zero tokens. Try Hindi redaction, then query today's spend via MCP.
+3. Compare a shadow response and run an A/B comparison. These experiments use separate teams and consume real provider quota.
+
+The playground also shows a recorded three-case evaluation. Both models improved from 2/3 to 3/3 on these examples. Run the local console below to edit the dataset, compare prompt versions and promote a winner.
+
+## Experiments and spend queries
+
+Set one team option at a time in the console or evaluator team JSON. Both default to zero.
+
+- `"ab_percent":50` assigns half the hash space to the alternate provider. Send an opaque stable `X-Tomato-Subject` and inspect `X-Tomato-Variant`. Two subjects can land in the same arm.
+- `"shadow_percent":100` compares eligible replies against the second provider in the background. Each candidate consumes team budget. Call `GET /v1/team/metrics` with a team bearer key for comparisons, errors, latency, spend and recent traces.
+- Connect a Streamable HTTP MCP client to `/mcp` with a bearer key. After initialization use `tools/list`, then `tools/call` with `{"name":"team_spend","arguments":{"day":"yesterday"}}`. A team sees only its totals. A trusted admin client sees the top 40 teams by estimated spend. Days use IST. Totals count trace events including shadows, exclude dropped events and may lag during queue drain. File mode uses the latest 5,000 events.
+
 ## Run locally
 
 Use Node 20.19 or newer. From a clean checkout run `npm ci` first. Run `npm test`, then `npm run demo`. Open http://127.0.0.1:8080 and sign in with `local-only`. The demo binds to loopback, starts two simulated upstream endpoints, and requires no credentials. Never deploy the demo. Stop with Ctrl+C.
@@ -57,15 +77,15 @@ With the live gateway running, use `npm run verify:policies` in a second termina
 
 ### Local load test
 
-Windows, Node 20.19.0, simulated HTTP providers. Sixteen local test groups cover the gateway, worker flows, mock database writer and mock embedding endpoint. The benchmark below predates the PostgreSQL option. The console renderer test uses a minimal document stub. Docker build, clean network install and public uptime remain unverified.
+Windows, Node 20.19.0, simulated HTTP providers. All 18 local test groups passed with both default and SECOND_PROVIDER=gemini fixtures. Tests use document stubs for UI scenarios and mocks for PostgreSQL and dense embeddings. This load test uses file storage. It excludes Render cold starts and Supabase network latency.
 
 `npm run load` makes one warm-up batch and one measured batch of 50 concurrent SSE requests. All 50 measured streams finished with [DONE].
 
 | Milliseconds | p50 | p95 |
 | --- | ---: | ---: |
-| Handler duration | 172.00 | 243.00 |
-| Upstream interval | 169.10 | 239.51 |
-| Per-request difference | 3.19 | 4.96 |
+| Handler duration | 339.00 | 514.00 |
+| Upstream interval | 332.16 | 509.22 |
+| Per-request difference | 7.04 | 8.55 |
 
 The load client, gateway and mock HTTP server share a Node process. Each fixture waits 25 ms between chunks. The difference excludes the full fetch and stream consumption interval, including overlapping parsing and forwarding. It misses queueing before the handler and understates CPU work during streaming. These figures describe one local run only. See ARCHITECTURE.md for tradeoffs.
 

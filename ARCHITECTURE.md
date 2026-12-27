@@ -2,7 +2,7 @@
 
 ## Process boundaries
 
-One Node HTTP server owns the gateway and control plane modules. They share a single writer for team balances and settings. Three separate child processes run the trace consumer, evaluation runner and refund agent. The workers receive no provider credentials. Each job uses an internal team key to call the same HTTP chat endpoint as external clients. Control messages and trace events travel over Node IPC.
+One Node HTTP server owns the gateway and control plane modules. They share a single writer for team balances and settings. Three separate child processes run the trace consumer, evaluation runner and refund agent. The workers receive no provider credentials. Each job uses a scoped team key to call the same HTTP chat endpoint as external clients. Control messages and trace events travel over Node IPC.
 
 ## Where does the hot path end?
 
@@ -13,7 +13,7 @@ One Node HTTP server owns the gateway and control plane modules. They share a si
 
 ## Supabase and local persistence
 
-With DATABASE_URL set, the live server acquires a single-writer session advisory lock over TLS and initializes schema.sql. One JSONB row stores control state, usage and receipts. An ordered promise chain serializes snapshots. A lost connection or failed save stops the gateway to avoid acknowledging further writes. The trace worker gets a separate database connection and restores the latest 5,000 events. The standalone demo writes local files. The system still has a crash window between upstream billing and local settlement.
+With DATABASE_URL set, the live server acquires a single-writer session advisory lock over TLS and initializes schema.sql. One JSONB row stores control state, usage and receipts. One writer coalesces pending saves into the latest cumulative snapshot. Callers await a write containing their changes. A lost connection or failed save stops the gateway to avoid acknowledging further writes. The trace worker gets a separate database connection and restores the latest 5,000 events. The standalone demo writes local files. The system still has a crash window between upstream billing and local settlement.
 
 ## Routing and recovery
 
@@ -35,6 +35,16 @@ The agent accepts a fixed order ID. Only a matching lookup followed by an eligib
 
 ## What breaks first at 10× traffic?
 
-Serialized full snapshot writes grow with team count and serialize requests. Provider quotas and slow streams can exhaust capacity before CPU saturates. The process-local ledger, cache and RPM state prevent safe horizontal scaling. A restart clears transient reservations and interrupts jobs. There is no distributed lock.
+Serialized full snapshot writes grow with team count and serialize requests. Provider quotas and slow streams can exhaust capacity before CPU saturates. The process-local ledger, cache and RPM state prevent safe horizontal scaling. A restart clears transient reservations and interrupts jobs. The database advisory lock prevents overlapping writers, including during deployments.
 
 First measure event-loop delay, active streams, upstream throttles and trace drops. Normalize the JSONB snapshot into transactional PostgreSQL accounting and registry tables, leases and RPM to Redis, traces to a durable bounded queue, and administration to an independently deployed service. Add stream backpressure, aggregate quotas, schema compilation isolation, audit history, retention policies and reconciliation of uncertain charges before serving untrusted traffic.
+
+## Experiments and isolation
+
+Reviewer jobs use the caller's team key. The public refund endpoint starts a mock order job or retrieves that team's latest job. Reloading loses the browser's in-memory keys but does not expire keys or reclaim team slots. Mock orders and idempotent receipts are shared synthetic fixtures.
+
+Auto-routed single user messages without tools, schema validation, chaos or jobs can enter an experiment. A/B hashes team and subject, defaulting to a request ID. Each arm picks the first or second ranked provider. Dynamic ranking can change the actual provider. Metrics group by assigned provider and count fallback separately. Subjects stay out of traces.
+
+Shadow mode reserves budget after sending the primary response. It skips streams, detected PII, unsafe cache candidates and fallback results. Up to three candidates run concurrently. Each is pinned to one provider. A linked trace records trimmed text equality, latency and charge. Primary latency excludes shadow traces. Agreement alone cannot establish correctness.
+
+MCP exposes a fixed read-only query. PostgreSQL aggregates trace events between IST midnights. Authentication determines the team filter. Hindi redaction recognizes long sequences of spoken digit words and Devanagari numerals. It cannot detect every natural-language description of a number.

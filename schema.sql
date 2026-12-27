@@ -12,5 +12,6 @@ CREATE TABLE IF NOT EXISTS tomato.trace_events (
  event jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS trace_events_received_at ON tomato.trace_events(received_at DESC);
+CREATE INDEX IF NOT EXISTS trace_events_day ON tomato.trace_events (((event->>'at')::bigint));
 REVOKE ALL ON ALL TABLES IN SCHEMA tomato FROM PUBLIC;
 COMMIT;

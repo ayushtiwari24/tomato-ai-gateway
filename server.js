@@ -11,7 +11,18 @@ import {
   cacheDecision,
 } from "./policy.js";
 import { render } from "./jobs.js";
-import { db, admin, save, record, finish, create } from "./control.js";
+import {
+  db,
+  admin,
+  save,
+  record,
+  finish,
+  create,
+  stats,
+  spend,
+} from "./control.js";
+import { experiment, scheduleShadow } from "./experiments.js";
+import { rpc } from "./mcp.js";
 const env = process.env,
   hooks = env.EVAL_HOOKS === "true";
 if (
@@ -27,6 +38,7 @@ if (
   process.exit(1);
 }
 const html = fs.readFileSync(new URL("./index.html", import.meta.url));
+const reviewer = fs.readFileSync(new URL("./review.html", import.meta.url));
 const windows = new Map(),
   holds = new Map(),
   cache = [];
@@ -79,6 +91,26 @@ function reserve(team, list, body, count) {
     h.tokens -= tokens;
   };
 }
+async function settle(team, t, u, provider) {
+  if (
+    ![u?.prompt_tokens, u?.completion_tokens].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    )
+  )
+    fail(502, "missing_usage");
+  const tokens = u.total_tokens ?? u.prompt_tokens + u.completion_tokens;
+  if (!Number.isSafeInteger(tokens) || tokens < 0) fail(502, "invalid_usage");
+  const micro = Math.round(
+    u.prompt_tokens * provider.input + u.completion_tokens * provider.output,
+  );
+  team.micro += micro;
+  team.tokens += tokens;
+  t.tokens += tokens;
+  t.inr += micro / 1e6;
+  t.prompt_tokens = (t.prompt_tokens || 0) + u.prompt_tokens;
+  t.completion_tokens = (t.completion_tokens || 0) + u.completion_tokens;
+  await save();
+}
 async function chat(req, res, t, token) {
   if (!token) fail(401, "invalid_api_key");
   const k = hash(token),
@@ -88,6 +120,7 @@ async function chat(req, res, t, token) {
   const p = team.policy,
     now = Date.now(),
     times = (windows.get(k) || []).filter((x) => x > now - 60000);
+  t.route = p.route;
   if (times.length >= p.rpm) {
     res.setHeader(
       "Retry-After",
@@ -97,9 +130,14 @@ async function chat(req, res, t, token) {
   }
   windows.set(k, [...times, now]);
   const b = await read(req);
-  const job =
-    team.id === db.internal &&
-    db.jobs.find((j) => j.id === req.headers["x-job"] && j.pending);
+  if (typeof b.model !== "string" || !b.model.trim())
+    fail(400, "invalid_model");
+  const job = db.jobs.find(
+    (j) =>
+      (j.owner || db.internal) === team.id &&
+      j.id === req.headers["x-job"] &&
+      j.pending,
+  );
   if (job) t.job = job.id;
   if (job?.kind === "eval") {
     const version = Number(req.headers["x-eval-version"]);
@@ -161,9 +199,11 @@ async function chat(req, res, t, token) {
   const before = JSON.stringify(body);
   if (
     p.blocked_topics.some((x) =>
-      JSON.stringify(body.messages.map((m) => m.content))
+      JSON.stringify([body.messages, body.tools])
+        .normalize("NFKC")
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
         .toLowerCase()
-        .includes(x.toLowerCase()),
+        .includes(x.normalize("NFKC").toLowerCase()),
     )
   )
     fail(403, "blocked_topic");
@@ -190,13 +230,25 @@ async function chat(req, res, t, token) {
   const chaos = hooks ? req.headers["x-tomato-chaos"] : null;
   t.route = p.route;
   let list = route(b.model, p.route);
+  const eligible =
+    !job &&
+    !chaos &&
+    !list.some((x) => x.model === b.model) &&
+    !body.tools &&
+    !valid &&
+    body.messages.length === 1 &&
+    body.messages[0].role === "user";
+  if (eligible) {
+    list = experiment(team, req.headers["x-tomato-subject"], list, t);
+    if (t.arm) res.setHeader("X-Tomato-Variant", t.arm);
+  }
   if (job?.kind === "eval") list = list.filter((x) => x.model === b.model);
   const entry = await lookup(
     cache,
     team.id,
     { ...body, model: list[0].model },
     p,
-    job || chaos || t.redacted,
+    job || chaos || t.redacted || t.arm || (eligible && p.shadow_percent),
   );
   res.setHeader("X-Request-Id", t.id);
   t.cache = entry.hit ? "Hit" : entry.save ? "Miss" : "Bypass";
@@ -228,21 +280,7 @@ async function chat(req, res, t, token) {
     for (let round = 0; round < 2; round++) {
       const { answer, p: provider } = await invoke(body, list, chaos, t, chunk);
       const u = answer.usage;
-      if (
-        !Number.isSafeInteger(u?.prompt_tokens) ||
-        !Number.isSafeInteger(u?.completion_tokens)
-      )
-        fail(502, "missing_usage");
-      const tokens = u.total_tokens ?? u.prompt_tokens + u.completion_tokens;
-      const micro = Math.round(
-        u.prompt_tokens * provider.input +
-          u.completion_tokens * provider.output,
-      );
-      team.micro += micro;
-      team.tokens += tokens;
-      t.tokens += tokens;
-      t.inr += micro / 1e6;
-      await save();
+      await settle(team, t, u, provider);
       if (body.stream) return res.end("data: [DONE]\n\n");
       res.setHeader("X-Cost-INR", String(t.inr));
       res.setHeader("X-Provider", provider.name);
@@ -301,7 +339,19 @@ async function chat(req, res, t, token) {
         }
         res.setHeader("X-Cache-Write", t.cacheWrite);
       }
-      return send(res, answer);
+      send(res, answer);
+      if (eligible && p.shadow_percent)
+        scheduleShadow({
+          team,
+          body,
+          primary: t,
+          answer,
+          candidate: list[1],
+          reserve,
+          settle,
+          record,
+        });
+      return;
     }
   } finally {
     release();
@@ -360,14 +410,72 @@ export const server = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   let t;
   try {
-    if (path === "/") {
+    if (path === "/" || (hooks && path === "/review")) {
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "X-Frame-Options": "DENY",
       });
-      return res.end(html);
+      return res.end(path === "/" ? html : reviewer);
     }
-    if (path === "/health") return send(res, { ok: true, demo: !!env.DEMO });
+    if (path === "/health")
+      return send(res, {
+        ok: true,
+        demo: !!env.DEMO,
+        release: "1.1.0",
+        review: hooks,
+      });
+    if (hooks && path === "/api/eval/refund") {
+      const id = token && db.keys[hash(token)];
+      if (!id) fail(401, "invalid_api_key");
+      if (post) {
+        const { order } = await read(req);
+        return send(
+          res,
+          await admin(
+            "agent",
+            { order },
+            "http://127.0.0.1:" + server.address().port,
+            { id, key: token },
+          ),
+          202,
+        );
+      }
+      const job = db.jobs.find((j) => j.owner === id && j.kind === "agent");
+      if (!job) fail(404, "no_refund_job");
+      return send(res, job);
+    }
+    if (path === "/mcp" || path === "/v1/team/metrics") {
+      const root = token === env.ADMIN_TOKEN,
+        teamId = token && db.keys[hash(token)];
+      if (!root && !teamId) fail(401, "invalid_api_key");
+      if (path === "/v1/team/metrics") {
+        if (!teamId) fail(403, "team_key_required");
+        if (req.method !== "GET") fail(405, "method_not_allowed");
+        return send(res, await stats(teamId));
+      }
+      if (
+        req.headers.origin &&
+        ![
+          "https://" + req.headers.host,
+          ...(env.DEMO ? ["http://" + req.headers.host] : []),
+        ].includes(req.headers.origin)
+      )
+        fail(403, "invalid_origin");
+      if (!post) {
+        res.setHeader("Allow", "POST");
+        fail(405, "method_not_allowed");
+      }
+      const reply = await rpc(
+        await read(req),
+        (range) => spend(root ? null : teamId, range),
+        root,
+      );
+      if (reply === null) {
+        res.writeHead(202);
+        return res.end();
+      }
+      return send(res, reply);
+    }
     if (post && path === "/v1/chat/completions") {
       t = {
         id: randomUUID(),

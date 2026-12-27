@@ -11,10 +11,48 @@ function normalizeText(x) {
     .normalize("NFKC")
     .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 2406));
 }
+// Expand Hindi digit words only in long runs. Short quantities remain intact.
+const hindiDigits = new Map(
+  ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"].map(
+    (word, i) => [word, String(i)],
+  ),
+);
+for (const word of ["जीरो", "ज़ीरो", "जीरो".normalize("NFKC")])
+  hindiDigits.set(word, "0");
+hindiDigits.set("पांच", "5");
+hindiDigits.set("छः", "6");
+const spoken = new RegExp(
+  "(?<![\\p{L}\\p{M}])(?:(?:" +
+    [...hindiDigits.keys()].join("|") +
+    ")(?![\\p{L}\\p{M}])(?:[ ,.-]*)){10,15}",
+  "gu",
+);
+function spokenPII(run) {
+  const words = run.match(/[\p{L}\p{M}]+/gu);
+  const digits = words.map((w) => hindiDigits.get(w)).join("");
+  return (
+    (digits.length === 12 && !digits.startsWith("91")
+      ? "[AADHAAR]"
+      : "[PHONE]") + (run.match(/[ ,.-]+$/)?.[0] || "")
+  );
+}
 export function clean(x) {
   if (typeof x === "string")
     return normalizeText(x)
-      .replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, "[EMAIL]")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(spoken, spokenPII)
+      .replace(
+        /(आधार(?: कार्ड)?(?: नंबर| संख्या)?\s*[:=-]?\s*)\d{4}[ .-]?\d{4}[ .-]?\d{4}(?!\d)/gu,
+        "$1[AADHAAR]",
+      )
+      .replace(
+        /(पैन(?: कार्ड)?(?: नंबर)?\s*[:=-]?\s*)[A-Z]{5}[ -]?\d{4}[ -]?[A-Z](?![a-z])/giu,
+        "$1[PAN]",
+      )
+      .replace(
+        /(?<![\p{L}\p{M}\d_.%+-])[\p{L}\p{M}\d_.%+-]+@[\p{L}\p{M}\d_.-]+\.[\p{L}\p{M}]{2,}/gu,
+        "[EMAIL]",
+      )
       .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, "[PAN]")
       .replace(/(?<!\d)(?:\+?91[ .-]?)?[6-9]\d{4}[ .-]?\d{5}(?!\d)/g, "[PHONE]")
       .replace(/(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)/g, "[AADHAAR]")
@@ -57,13 +95,26 @@ export function policy(input = {}, old = {}) {
     route: "cheapest",
     threshold: 0.96,
     ttl: 300,
+    ab_percent: 0,
+    shadow_percent: 0,
     ...old,
   };
   for (const k of Object.keys(p)) if (Object.hasOwn(input, k)) p[k] = input[k];
-  for (const k of ["rpm", "budget_inr", "token_budget", "threshold", "ttl"])
+  for (const k of [
+    "rpm",
+    "budget_inr",
+    "token_budget",
+    "threshold",
+    "ttl",
+    "ab_percent",
+    "shadow_percent",
+  ])
     if (!Number.isFinite(p[k]) || p[k] < 0) fail(400, "invalid_" + k);
   if (
     p.threshold > 1 ||
+    p.ab_percent > 100 ||
+    p.shadow_percent > 100 ||
+    (p.ab_percent > 0 && p.shadow_percent > 0) ||
     !Number.isInteger(p.rpm) ||
     !["cheapest", "fastest", "quality"].includes(p.route) ||
     !Array.isArray(p.blocked_topics) ||
@@ -129,10 +180,11 @@ export async function lookup(cache, team, body, p, skip) {
   const scope = hash([team, p, settings]),
     e = embed(s);
   if (!e.n || !e.axes.length) return {};
-  const dense = await vector(s),
-    faq = intent(s);
+  const faq = intent(s);
+  const dense = faq ? await vector(s) : null;
   for (const row of cache) {
     if (row.scope !== scope || row.until < Date.now()) continue;
+    if (s !== row.s && (!faq || faq !== row.faq)) continue;
     const neural = dense && row.dense;
     const sim = neural
       ? dense.reduce((sum, x, i) => sum + x * row.dense[i], 0)
@@ -140,11 +192,9 @@ export async function lookup(cache, team, body, p, skip) {
         (e.n * row.e.n);
     // Never match by bag alone. Preserve ordered content and negations.
     if (
-      sim + 1e-9 >= p.threshold &&
-      (s === row.s ||
-        (neural
-          ? faq && faq === row.faq
-          : JSON.stringify(e.axes) === JSON.stringify(row.e.axes)))
+      s === row.s ||
+      (sim + 1e-9 >= p.threshold &&
+        (neural || JSON.stringify(e.axes) === JSON.stringify(row.e.axes)))
     )
       return { hit: row.answer };
   }

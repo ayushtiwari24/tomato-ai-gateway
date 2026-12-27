@@ -74,6 +74,7 @@ if (!db.internal) {
   db.internal = Object.keys(db.teams)[0];
   await save();
 }
+for (const team of Object.values(db.teams)) team.policy = policy(team.policy);
 const internalKey = key();
 for (const [k, v] of Object.entries(db.keys))
   if (v === db.internal && k === db.workerHash) delete db.keys[k];
@@ -97,11 +98,13 @@ const workers = ["agent", "eval"].map(() =>
   }),
 );
 const trace = fork(new URL("./traces.js", import.meta.url), [], {
-  env: remote ? {
-    ...childEnv,
-    DATABASE_URL: env.DATABASE_URL,
-    SUPABASE_CA_BASE64: env.SUPABASE_CA_BASE64 || "",
-  } : childEnv,
+  env: remote
+    ? {
+        ...childEnv,
+        DATABASE_URL: env.DATABASE_URL,
+        SUPABASE_CA_BASE64: env.SUPABASE_CA_BASE64 || "",
+      }
+    : childEnv,
   execArgv: [],
 });
 const waiting = new Map();
@@ -127,7 +130,7 @@ export function record(t) {
   });
 }
 trace.on("message", (m) => waiting.get(m.query)?.(m.stats));
-function stats() {
+export function stats(teamId, range) {
   if (!trace.connected) fail(503, "trace_worker_offline");
   return new Promise((resolve, reject) => {
     const query = randomUUID();
@@ -140,8 +143,18 @@ function stats() {
       waiting.delete(query);
       resolve(s);
     });
-    trace.send({ query });
+    trace.send({ query, teamId, range });
   });
+}
+export async function spend(teamId, range) {
+  const { totals } = await stats(teamId, range);
+  if (!totals) fail(503, "spend_unavailable");
+  return totals.map((x) => ({
+    team: db.teams[x.team]?.name || "Unknown",
+    id: x.team,
+    estimated_inr: Number(x.inr),
+    requests: Number(x.requests),
+  }));
 }
 for (const w of workers)
   w.on("message", async (m) => {
@@ -161,7 +174,7 @@ export function finish() {
   for (const w of [...workers, trace]) w.kill();
   client?.end();
 }
-export async function admin(path, b, url) {
+export async function admin(path, b, url, owner) {
   const team = Object.hasOwn(db.teams, b.id) ? db.teams[b.id] : null;
   switch (path) {
     case "stats":
@@ -220,7 +233,10 @@ export async function admin(path, b, url) {
     case "eval": {
       if (db.jobs.some((j) => j.pending && j.kind === path))
         fail(409, "already_running");
-      if (path === "agent" && !/^T10[123]$/.test(b.order))
+      if (
+        path === "agent" &&
+        (typeof b.order !== "string" || !/^T10[123]$/.test(b.order))
+      )
         fail(400, "unknown_order");
       const indices = [b.a ?? 1, b.b ?? 2];
       if (indices.some((n) => !Number.isInteger(n) || !db.versions[n - 1]))
@@ -229,6 +245,7 @@ export async function admin(path, b, url) {
         id: randomUUID(),
         kind: path,
         pending: true,
+        ...(owner ? { owner: owner.id } : {}),
         order: b.order,
         indices,
       };
@@ -239,12 +256,13 @@ export async function admin(path, b, url) {
       w.send({
         ...job,
         url,
-        key: internalKey,
+        key: owner?.key || internalKey,
         versions: indices.map((n) => db.versions[n - 1]),
         dataset: db.dataset,
         models: providers.map((p) => p.model),
       });
-      break;
+      await save();
+      return { ok: true, id: job.id };
     }
     default:
       fail(404, "not_found");

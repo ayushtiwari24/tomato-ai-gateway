@@ -340,6 +340,22 @@
     <form id="login" hidden>
       <section>
         <h1>Platform console</h1>
+        <p id="reviewLink" hidden>
+          <a
+            style="
+              display: block;
+              background: #215b43;
+              color: white;
+              padding: 14px;
+              border-radius: 8px;
+              text-align: center;
+              text-decoration: none;
+              font-weight: 600;
+            "
+            href="/review"
+            >Try the gateway without signing in →</a
+          >
+        </p>
         <p id="hint">Enter the administrator token.</p>
         <input type="password" required id="token" placeholder="Admin token" />
         <button>Sign in</button>
@@ -364,6 +380,7 @@
     fetch("/health")
       .then((r) => r.json())
       .then((x) => {
+        el("reviewLink").hidden = !x.review;
         el("mode").textContent = x.demo
           ? "Simulated providers"
           : "Live configuration";
@@ -500,7 +517,9 @@
         ) +
         '</section><section><div class="between"><h2>Providers</h2><small>End-to-end latency · p95 bars</small></div>' +
         providers +
-        '</section></div><section><div class="between"><h2>Request traces</h2><select id="filter" aria-label="Filter traces"><option value="all">All requests</option><option value="fallback">Fallbacks</option><option value="errors">Errors</option><option value="cached">Cache hits</option><option value="jobs">Background jobs</option></select></div><div id="traceRows">' +
+        "</section></div>" +
+        experimentTable() +
+        '<section><div class="between"><h2>Request traces</h2><select id="filter" aria-label="Filter traces"><option value="all">All requests</option><option value="fallback">Fallbacks</option><option value="errors">Errors</option><option value="cached">Cache hits</option><option value="jobs">Background jobs</option><option value="experiments">Experiments</option></select></div><div id="traceRows">' +
         traces(s.traces) +
         '</div><small class="foot">Latest 100 traces · Metrics cover up to 5,000 requests · ' +
         s.lookups +
@@ -510,6 +529,43 @@
       );
     }
 
+    function experimentTable() {
+      if (!s.experiments?.length) return "";
+      return (
+        "<section><h2>A/B and shadow comparisons</h2>" +
+        table(
+          [
+            "Team",
+            "Arm",
+            "Assigned",
+            "Calls",
+            "Mean",
+            "Est. cost",
+            "Errors",
+            "Fallbacks",
+            "Control",
+            "Control mean",
+            "Control cost",
+            "Exact matches",
+          ],
+          s.experiments.map((g) => [
+            s.teams.find((t) => t.id === g.team)?.name,
+            g.label,
+            g.provider,
+            g.n,
+            ms(g.ms),
+            money(g.cost),
+            g.errors,
+            g.fallbacks,
+            g.control,
+            g.control ? ms(g.controlMs) : "",
+            g.control ? money(g.controlCost) : "",
+            g.control ? g.agree + "/" + (g.n - g.errors) : "",
+          ]),
+        ) +
+        "<small>Shadow spend counts toward the team budget. Exact text agreement does not measure accuracy.</small></section>"
+      );
+    }
     function traces(rows) {
       if (!rows.length) return "<p>No matching requests.</p>";
       return (
@@ -575,6 +631,7 @@
         errors: (t) => t.status >= 400,
         cached: (t) => t.hit,
         jobs: (t) => t.job,
+        experiments: (t) => t.arm || t.comparison,
       };
       el("traceRows").innerHTML = traces(
         s.traces.filter(selected[e.target.value] || (() => true)),
@@ -583,6 +640,7 @@
     function teams() {
       return (
         '<section><form class="row" data-action="team"><input required name="name" placeholder="Team name"><button>Create team & key</button></form></section>' +
+        "<p>Set one experiment percentage at a time (0–100). A/B sends that share to the alternate provider. Shadow adds billed background calls. Set both to zero to disable.</p>" +
         s.teams
           .map(
             (t, i) =>
@@ -810,6 +868,8 @@
           "rpm",
           "token_budget",
           "threshold",
+          "ab_percent",
+          "shadow_percent",
           "ttl",
           "budget_inr",
         ])

@@ -27,6 +27,12 @@ export async function vector(text) {
 }
 // Permit semantic generalization only within unambiguous public FAQ intents.
 export function intent(s) {
+  // Instructions following the question must match exactly.
+  const end = s.indexOf("?");
+  if (end >= 0 && s.slice(end + 1).trim()) {
+    const base = intent(s.slice(0, end));
+    return base ? base + "|" + s.slice(end + 1) : null;
+  }
   const q = s
     .toLowerCase()
     .trim()

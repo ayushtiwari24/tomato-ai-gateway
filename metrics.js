@@ -1,3 +1,4 @@
+import { experimentReport } from "./experiments.js";
 function latency(rows) {
   const times = rows.map((t) => t.ms).sort((a, b) => a - b);
   const at = (q) => times[Math.ceil(times.length * q) - 1] ?? null;
@@ -14,7 +15,9 @@ function cacheState(t) {
 }
 
 export function summarize(recent) {
-  const rows = recent.map((t) => ({ ...t, cache: cacheState(t) }));
+  const rows = recent
+    .filter((t) => !t.comparison)
+    .map((t) => ({ ...t, cache: cacheState(t) }));
   const hits = rows.filter((t) => t.cache === "Hit").length;
   const lookups = hits + rows.filter((t) => t.cache === "Miss").length;
   const success = rows.filter((t) => t.status === 200 && t.provider && !t.hit);
@@ -32,6 +35,10 @@ export function summarize(recent) {
     hits: lookups ? hits / lookups : null,
     errors: rows.filter((t) => t.status >= 400).length / (rows.length || 1),
     recovered: rows.filter((t) => t.fallback && t.status === 200).length,
-    traces: rows.slice(-100).reverse(),
+    experiments: experimentReport(recent),
+    traces: recent
+      .slice(-100)
+      .reverse()
+      .map((t) => ({ ...t, cache: cacheState(t) })),
   };
 }

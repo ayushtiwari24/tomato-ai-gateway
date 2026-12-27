@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { start } from "./harness.js";
 import { setTimeout as wait } from "node:timers/promises";
 import fs from "node:fs";
-const { call, json, team, chat, close, stats, seen, dir } = await start();
+const { base, call, json, team, chat, close, stats, seen, dir } = await start();
 after(close);
 const secondary =
   process.env.SECOND_PROVIDER === "gemini" ? "gemini" : "openai";
@@ -248,6 +248,16 @@ test("Supabase settings enforce session mode and TLS, state snapshots preserve w
   snapshot.n = 2;
   await Promise.all([one, save(snapshot)]);
   assert.deepEqual(writes, [{ n: 1 }, { n: 2 }]);
+  await Promise.all([save({ n: 3 }), save({ n: 4 }), save({ n: 5 })]);
+  assert.deepEqual(writes.slice(2), [{ n: 3 }, { n: 5 }]);
+  const broken = writer({
+    query: async () => {
+      throw Error("offline");
+    },
+  });
+  const results = await Promise.allSettled([broken({}), broken({})]);
+  assert.ok(results.every((x) => x.status === "rejected"));
+  await assert.rejects(broken({}), /offline/);
 });
 test("dense vector lookup rejects wrong intents even when embedding vectors coincide", async () => {
   const { lookup, policy } = await import("./policy.js");
@@ -360,4 +370,75 @@ test("console session restores the promoted prompt after refresh and sign-out re
   assert.equal((await call("/admin/stats", {}, "", session)).status, 401);
   assert.equal((await reload()).login.hidden, false);
   assert.equal((await stats()).live, 2);
+});
+test("review page drives refund tools, chaos, privacy, cache and charged shadow comparisons", async () => {
+  const script = (await (await call("/review")).text())
+    .split("<script>")[1]
+    .split("</script>")[0];
+  const document = {
+    querySelectorAll: () => [],
+    getElementById: () => ({ replaceChildren() {} }),
+    createElement: () => ({ insertRow: () => ({ insertCell: () => ({}) }) }),
+  };
+  const { run, report } = new Function(
+    "document",
+    "fetch",
+    script + ";return {run,report}",
+  )(document, (path, opts) => fetch(base + path, opts));
+  assert.match(await run("refund"), /T101|499/);
+  assert.equal((await call("/api/eval/refund", undefined, k)).status, 404);
+  await run("fallback");
+  assert.equal((await report()).recovered, 1);
+  assert.match(await run("privacy"), /^Redaction recorded/);
+  assert.doesNotMatch(seen.at(-1).body.messages[0].content, /नौ आठ/);
+  await run("cache");
+  assert.equal((await report()).traces[0].hit, true);
+  await run("shadow");
+  const s = await report();
+  assert.equal(s.requests, 1);
+  assert.equal(s.traces[0].parent, s.traces[1].id);
+  assert.notEqual(s.traces[0].provider, s.traces[1].provider);
+  assert.equal(s.experiments[0].errors, 0);
+  assert.ok(s.experiments[0].cost > 0);
+  const data = JSON.parse(await run("spend"));
+  assert.equal(data.teams.length, 1);
+  assert.equal(Number(data.teams[0].requests), 2);
+  await run("ab");
+  assert.equal(
+    (await report()).experiments.reduce((a, g) => a + g.n, 0),
+    2,
+  );
+});
+test("A/B sticky assignment, isolation, MCP negotiation and IST boundaries", async () => {
+  const id = await team({ ab_percent: 100 });
+  for (let i = 0; i < 2; i++) {
+    const r = await chat(id, "question", {}, { "X-Tomato-Subject": "subject" });
+    assert.equal(r.headers.get("x-tomato-variant"), "B");
+    assert.equal(r.headers.get("x-provider"), secondary);
+  }
+  const other = await team();
+  assert.equal((await json("/v1/team/metrics", undefined, other)).requests, 0);
+  const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  assert.equal((await call("/mcp", rpc, "invalid")).status, 401);
+  assert.equal(
+    (await json("/mcp", rpc, id)).result.tools[0].name,
+    "team_spend",
+  );
+  assert.equal(
+    (
+      await call(
+        "/mcp",
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        id,
+      )
+    ).status,
+    202,
+  );
+  const { dayRange } = await import("./mcp.js");
+  assert.equal(
+    new Date(
+      dayRange("yesterday", Date.parse("2026-12-27T18:30:00Z"))[0],
+    ).toISOString(),
+    "2026-12-26T18:30:00.000Z",
+  );
 });
